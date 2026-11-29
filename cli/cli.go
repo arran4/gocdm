@@ -210,6 +210,7 @@ func Run(args []string, exit func(int)) {
 			_ = password
 			if tuiErr != nil {
 				fmt.Fprintf(os.Stderr, "Authentication prompt failed or cancelled: %v\n", tuiErr)
+				closeLoginSession(loginSession)
 				exit(1)
 				return
 			}
@@ -314,10 +315,14 @@ func Run(args []string, exit func(int)) {
 	}
 
 	selectedSession := sessions[selectedIdx]
+	desktopSession, currentDesktop := ResolveDesktopMetadata(selectedSession)
 
-	prepareGettySession := func(stype string) ([]string, string, TTYCleanup, bool) {
+	prepareGettySession := func(stype, sessionVT string) ([]string, string, TTYCleanup, bool) {
+		if sessionVT == "" {
+			sessionVT = detectCurrentVT()
+		}
 		if loginSession != nil {
-			setPAMSessionMetadata(loginSession, stype, selectedSession.Name, detectCurrentVT())
+			setPAMSessionMetadata(loginSession, stype, desktopSession, currentDesktop, sessionVT)
 			if err := loginSession.OpenSession(); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: PAM open session failed: %v\n", err)
 				closeLoginSession(loginSession)
@@ -340,14 +345,16 @@ func Run(args []string, exit func(int)) {
 			pamEnv = loginSession.Env()
 		}
 		env, envErr := config.BuildGettySessionEnv(config.GettyEnvOptions{
-			LauncherEnv:   os.Environ(),
-			Account:       acct,
-			PamEnvFile:    PamEnvConfPath,
-			PamSessionEnv: pamEnv,
-			SessionType:   stype,
-			SessionName:   selectedSession.Name,
-			WorkingDir:    sessionCwd,
-			SpawnPID:      os.Getpid(),
+			LauncherEnv:    os.Environ(),
+			Account:        acct,
+			PamEnvFile:     PamEnvConfPath,
+			PamSessionEnv:  pamEnv,
+			SessionType:    stype,
+			SessionName:    selectedSession.Name,
+			DesktopSession: desktopSession,
+			CurrentDesktop: currentDesktop,
+			WorkingDir:     sessionCwd,
+			SpawnPID:       os.Getpid(),
 		})
 		if envErr != nil {
 			fmt.Fprintf(os.Stderr, "Error: failed to build secure session environment: %v\n", envErr)
@@ -379,10 +386,12 @@ func Run(args []string, exit func(int)) {
 
 	prepareUserSession := func(stype string) []string {
 		env := config.BuildUserSessionEnv(config.UserEnvOptions{
-			BaseEnv:     os.Environ(),
-			SessionType: stype,
-			SessionName: selectedSession.Name,
-			SpawnPID:    os.Getpid(),
+			BaseEnv:        os.Environ(),
+			SessionType:    stype,
+			SessionName:    selectedSession.Name,
+			DesktopSession: desktopSession,
+			CurrentDesktop: currentDesktop,
+			SpawnPID:       os.Getpid(),
 		})
 		if userHome != "" {
 			if err := SaveStateFn(userHome, selectedSession.Name, osGeteuid()); err != nil {
@@ -422,9 +431,9 @@ func Run(args []string, exit func(int)) {
 
 	switch flagVal {
 	case "W":
-		parts := strings.Fields(selectedSession.Exec)
-		if len(parts) == 0 {
-			fmt.Fprintln(os.Stderr, "Empty command")
+		parts, parseErr := ParseGraphicalExec(selectedSession.Exec)
+		if parseErr != nil {
+			fmt.Fprintf(os.Stderr, "Invalid Wayland session command: %v\n", parseErr)
 			closeLoginSession(loginSession)
 			exit(1)
 			return
@@ -447,7 +456,7 @@ func Run(args []string, exit func(int)) {
 		}
 
 		if isLoginMode {
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("W")
+			env, sessionCwd, ttyCleanup, ok := prepareGettySession("W", detectCurrentVT())
 			if !ok {
 				return
 			}
@@ -495,7 +504,7 @@ func Run(args []string, exit func(int)) {
 		}
 
 		if isLoginMode {
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("C")
+			env, sessionCwd, ttyCleanup, ok := prepareGettySession("C", detectCurrentVT())
 			if !ok {
 				return
 			}
@@ -581,7 +590,13 @@ func Run(args []string, exit func(int)) {
 			}
 		}
 
-		parts := strings.Fields(selectedSession.Exec)
+		parts, parseErr := ParseGraphicalExec(selectedSession.Exec)
+		if parseErr != nil {
+			fmt.Fprintf(os.Stderr, "Invalid X session command: %v\n", parseErr)
+			closeLoginSession(loginSession)
+			exit(1)
+			return
+		}
 
 		if *dryRun {
 			fmt.Printf("Dry run: would launch X session: %v on display :%d VT%s\n", parts, display, vt)
@@ -591,17 +606,20 @@ func Run(args []string, exit func(int)) {
 		}
 
 		if isLoginMode {
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("X")
+			currentVT := detectCurrentVT()
+			env, sessionCwd, ttyCleanup, ok := prepareGettySession("X", vt)
 			if !ok {
 				return
 			}
+			useConsoleKit := ResolveUseConsoleKit(cfg, env)
 			uid := acct.UID
 			gid := acct.GID
 			err = LaunchSupervisedXSessionFn(x11.LaunchOptions{
 				Bin:        parts,
 				Display:    display,
 				VT:         vt,
-				ConsoleKit: cfg.ConsoleKit,
+				CurrentVT:  currentVT,
+				ConsoleKit: useConsoleKit,
 				CKTimeout:  cfg.CKTimeout,
 				AltStartX:  cfg.AltStartX,
 				StartXLog:  cfg.StartXLog,
@@ -626,7 +644,8 @@ func Run(args []string, exit func(int)) {
 		}
 
 		env := prepareUserSession("X")
-		err = LaunchXSessionFn(parts, display, vt, cfg.ConsoleKit, cfg.CKTimeout, cfg.AltStartX, cfg.StartXLog, cfg.ServerArgs, env)
+		useConsoleKit := ResolveUseConsoleKit(cfg, env)
+		err = LaunchXSessionFn(parts, display, vt, useConsoleKit, cfg.CKTimeout, cfg.AltStartX, cfg.StartXLog, cfg.ServerArgs, env)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to launch X session: %v\n", err)
 			exit(1)
@@ -641,7 +660,7 @@ func Run(args []string, exit func(int)) {
 	}
 }
 
-func setPAMSessionMetadata(loginSession auth.LoginSession, stype, sname, vt string) {
+func setPAMSessionMetadata(loginSession auth.LoginSession, stype, desktopSession, currentDesktop, vt string) {
 	if loginSession == nil {
 		return
 	}
@@ -664,8 +683,9 @@ func setPAMSessionMetadata(loginSession auth.LoginSession, stype, sname, vt stri
 	}
 	setOpt("XDG_SESSION_TYPE", sessionType)
 	setOpt("XDG_SESSION_CLASS", "user")
-	if (stype == "W" || stype == "X") && sname != "" {
-		setOpt("XDG_SESSION_DESKTOP", sname)
+	if stype == "W" || stype == "X" {
+		setOpt("XDG_SESSION_DESKTOP", desktopSession)
+		setOpt("XDG_CURRENT_DESKTOP", currentDesktop)
 	}
 	if vt != "" {
 		setOpt("XDG_VTNR", vt)
@@ -773,9 +793,9 @@ func formatDebugEnv(env []string) string {
 			continue
 		}
 		if debugEnvAllowlist[parts[0]] {
-			fmt.Fprintf(&b, "%s\n", e)
+			_, _ = fmt.Fprintf(&b, "%s\n", e)
 		} else {
-			fmt.Fprintf(&b, "%s=[REDACTED]\n", parts[0])
+			_, _ = fmt.Fprintf(&b, "%s=[REDACTED]\n", parts[0])
 		}
 	}
 	b.WriteString("-----------------\n")
