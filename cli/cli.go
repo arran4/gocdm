@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -403,6 +404,29 @@ func Run(args []string, exit func(int)) {
 		return env
 	}
 
+	launchSupervisedProgram := func(binary string, cmdArgs, env []string, sessionCwd string, ttyCleanup TTYCleanup) {
+		code, runErr := RunSupervisedSessionFn(SupervisedSessionSpec{
+			Binary:  binary,
+			Args:    cmdArgs,
+			Env:     env,
+			Dir:     sessionCwd,
+			Account: acct,
+			Stdin:   os.Stdin,
+			Stdout:  os.Stdout,
+			Stderr:  os.Stderr,
+		})
+		if ttyErr := ttyCleanup(); ttyErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to restore TTY ownership: %v\n", ttyErr)
+		}
+		closeLoginSession(loginSession)
+		if runErr != nil {
+			fmt.Fprintf(os.Stderr, "Failed to run session: %v\n", runErr)
+			exit(1)
+			return
+		}
+		exit(code)
+	}
+
 	flagVal := normalizeSessionType(selectedSession.Type)
 
 	switch flagVal {
@@ -436,26 +460,7 @@ func Run(args []string, exit func(int)) {
 			if !ok {
 				return
 			}
-			code, runErr := RunSupervisedSessionFn(SupervisedSessionSpec{
-				Binary:  binary,
-				Args:    append([]string{bin}, cmdArgs...),
-				Env:     env,
-				Dir:     sessionCwd,
-				Account: acct,
-				Stdin:   os.Stdin,
-				Stdout:  os.Stdout,
-				Stderr:  os.Stderr,
-			})
-			if ttyErr := ttyCleanup(); ttyErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to restore TTY ownership: %v\n", ttyErr)
-			}
-			closeLoginSession(loginSession)
-			if runErr != nil {
-				fmt.Fprintf(os.Stderr, "Failed to run session: %v\n", runErr)
-				exit(1)
-				return
-			}
-			exit(code)
+			launchSupervisedProgram(binary, append([]string{bin}, cmdArgs...), env, sessionCwd, ttyCleanup)
 			return
 		}
 
@@ -467,25 +472,32 @@ func Run(args []string, exit func(int)) {
 		}
 
 	case "C":
-		parts := strings.Fields(selectedSession.Exec)
+		parts, err := config.SplitCommand(selectedSession.Exec)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid command: %v\n", err)
+			closeLoginSession(loginSession)
+			exit(1)
+			return
+		}
 		if len(parts) == 0 {
 			fmt.Fprintln(os.Stderr, "Empty command")
 			closeLoginSession(loginSession)
 			exit(1)
 			return
 		}
-		bin := parts[0]
-		cmdArgs := parts[1:]
 
 		if *dryRun {
-			fmt.Printf("Dry run: would execute console program: %s %v\n", bin, cmdArgs)
+			fmt.Printf("Dry run: would execute console program: %s %v\n", parts[0], parts[1:])
+			if isLoginMode && len(parts) == 1 && (selectedSession.IsShell || session.IsRegisteredShell(parts[0], parts[0], ShellsFilePath)) {
+				fmt.Printf("Dry run: login shell argv[0]=%s\n", "-"+filepath.Base(parts[0]))
+			}
 			closeLoginSession(loginSession)
 			return
 		}
 
-		binary, err := ExecLookPath(bin)
+		plan, err := BuildConsoleLaunchPlan(selectedSession, opMode, ExecLookPath, ShellsFilePath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Command not found: %s\n", bin)
+			fmt.Fprintf(os.Stderr, "%v\n", err)
 			closeLoginSession(loginSession)
 			exit(1)
 			return
@@ -496,31 +508,15 @@ func Run(args []string, exit func(int)) {
 			if !ok {
 				return
 			}
-			code, runErr := RunSupervisedSessionFn(SupervisedSessionSpec{
-				Binary:  binary,
-				Args:    append([]string{bin}, cmdArgs...),
-				Env:     env,
-				Dir:     sessionCwd,
-				Account: acct,
-				Stdin:   os.Stdin,
-				Stdout:  os.Stdout,
-				Stderr:  os.Stderr,
-			})
-			if ttyErr := ttyCleanup(); ttyErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to restore TTY ownership: %v\n", ttyErr)
+			if plan.ShellEnv != "" {
+				env = config.SetEnvValue(env, "SHELL", plan.ShellEnv)
 			}
-			closeLoginSession(loginSession)
-			if runErr != nil {
-				fmt.Fprintf(os.Stderr, "Failed to run session: %v\n", runErr)
-				exit(1)
-				return
-			}
-			exit(code)
+			launchSupervisedProgram(plan.Binary, plan.Args, env, sessionCwd, ttyCleanup)
 			return
 		}
 
 		env := prepareUserSession("C")
-		if err := ExecProgramFn(binary, append([]string{bin}, cmdArgs...), env); err != nil {
+		if err := ExecProgramFn(plan.Binary, plan.Args, env); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to exec: %v\n", err)
 			exit(1)
 			return

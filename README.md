@@ -202,7 +202,11 @@ This keeps behavior intentional on non-Linux/BSD targets instead of failing late
 
 ### Session path status
 
-- Console (`C`) entries execute configured commands or login shells; Wayland (`W`) entries launch shell-free directly or via detected Plasma wrapper (`plasma-dbus-run-session-if-needed`) without double-wrapping.
+- Console (`C`) entries distinguish registered login shells (`/etc/shells`, matching `IsShell` or symlink-resolved bare shell paths) from arbitrary console commands or commands with explicit arguments:
+  - In direct getty mode (`-login`), selected bare shells are invoked with login-shell `argv[0]` (`-<basename>`, e.g. `-zsh`, `-bash`) in the authenticated user's home with `SHELL` set to the selected shell so normal system/user login initialization runs while PAM delivers MOTD once.
+  - In post-login autostart mode (`-mode=user`), selected shells launch without a leading `-` to avoid duplicating login profile startup.
+  - Arbitrary console executables (and shell invocations with explicit arguments) execute directly with shell-quoted argument splitting and do not source user shell profiles.
+- Wayland (`W`) entries launch shell-free directly or via detected Plasma wrapper (`plasma-dbus-run-session-if-needed`) without double-wrapping.
 - X (`X`) supports both existing-session VT handoff (`locktty`) and new-session launch (`startx` path) with quoted `.desktop` `Exec=` arguments preserved shell-free.
 - In modern PAM/logind environments (`XDG_SESSION_ID` set), GoCDM automatically skips legacy `ck-launch-session` unless `consolekit=yes` is explicitly configured in `cdmrc`, and skips redundant `chvt` when `xtty=keep` targets the current VT.
 
