@@ -13,7 +13,8 @@ nonempty forms is an error. Otherwise ordinary user mode searches:
 3. `/etc/cdmrc`
 
 In direct getty mode, pre-login settings come from the explicit file or `/etc/cdmrc`.
-User settings are loaded only after authentication using the canonical account's home.
+User settings are loaded after authentication under the canonical account's
+credentials. Relative user theme paths are resolved against that account's home.
 If there is no config, built-in defaults and installed-session discovery apply.
 The program does not require `/etc/gocdm` and does not create `/etc/cdmrc` automatically.
 
@@ -56,9 +57,11 @@ startxlog="/dev/null"
 serverargs=("-nolisten" "tcp")
 ```
 
-`xtty=keep` uses the current VT; a number chooses a base VT. `locktty=yes` can hand off
-to an existing X session. Test ownership and VT switching on your isolated system
-before relying on this behavior. `consolekit=no` disables the legacy ConsoleKit
+`xtty=keep` uses the current VT. A number chooses a base VT. In direct getty
+mode, the administrator configuration controls `xtty`, `display` and `locktty`.
+An existing display requested by `locktty=yes` cannot be reused through direct
+login because GoCDM cannot verify who owns it. In ordinary user mode, the existing
+X handoff remains available with the permissions of the current session. `consolekit=no` disables the legacy ConsoleKit
 wrapper; when unset, GoCDM skips it in an established logind session or when absent.
 `altstartx` and nondefault ConsoleKit timeout handling are deprecated and may error.
 

@@ -91,6 +91,14 @@ func TestKernelUserSelectionReadsOnlyAccountAccessibleFiles(t *testing.T) {
 	if err != nil || len(data.Sessions) != 1 || data.Sessions[0].Name != "Synthetic console" || data.Theme == nil || data.Config.CountFrom != 3 {
 		t.Fatalf("user selection: %+v err=%v stderr=%q", data, err, stderr.String())
 	}
+	request.System.XTTY, request.System.Display = "9", 2
+	choice, err := chooseAuthenticatedSession(ctx, Selection{}, &request.System, &f.account, Streams{Err: &stderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.Config.XTTY != "9" || choice.Config.Display != 2 || choice.Config.LockTTY || choice.Config.CountFrom != 3 {
+		t.Fatalf("user choice overrode administrator VT policy: %+v", choice.Config)
+	}
 	protected := filepath.Join(f.root, "root-theme")
 	want := f.install(t, "theme", protected, 0600, false)
 	if err := os.Remove(themePath); err != nil {

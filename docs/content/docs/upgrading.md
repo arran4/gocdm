@@ -17,6 +17,11 @@ release's `checksums.txt`, inspect archive contents before extracting, and check
 runtime loader/PAM dependencies on your distribution. The build-time CLI generator
 is not needed to run an installed GoCDM binary.
 
+The PAM release build uses glibc and requires the matching runtime loader and
+`libpam.so.0`. For Alpine's musl environment, use the static nopam build for
+ordinary session selection or build the PAM variant on the target distribution.
+Packaging a glibc binary in an APK archive does not make it a native musl binary.
+
 Before upgrading a login-manager deployment, keep the previous binary and a working
 recovery VT. Test the new binary in user mode, then on the spare VT. Keep config and
 state backups; if an old version created root-owned state, inspect and repair the

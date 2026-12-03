@@ -11,8 +11,8 @@ again. A PAM-enabled build can also serve as a Linux getty login manager.
 [Configure GoCDM](docs/configuration/) · [Recover from a failed login](docs/recovery/)
 
 This site follows the development branch. The latest published binary is v0.0.26,
-which predates the merged login repairs. Security and PAM work remains open;
-normal-release readiness and real-VT login validation are still being assessed.
+which predates the merged login repairs. A normal release still needs real-VT
+validation with the target distribution, init system and PAM stack.
 Use the [issue tracker](https://github.com/arran4/gocdm/issues) for current status.
 Instructions for direct getty use are for controlled testing with a recovery console.
 

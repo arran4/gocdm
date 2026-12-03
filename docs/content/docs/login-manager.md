@@ -5,8 +5,8 @@ weight: 30
 # Test as a getty login manager
 
 This is an opt-in administrator workflow for a **disposable test system**. The
-current development branch still has open security/PAM work; a successful build is
-not evidence for a production login deployment. Keep your existing tty1 login and
+development branch requires real-system validation before a production deployment.
+Keep your existing tty1 login and
 another administrator session working throughout the test.
 
 Use a PAM-enabled binary. Confirm the chosen PAM service exists under `/etc/pam.d/`
@@ -14,6 +14,19 @@ and that your distribution's policy supplies the intended account checks, sessio
 logind/elogind and credentials. GoCDM defaults to service `login`; use `-pam-service`
 to select an administrator-provided alternative. Do not copy a permissive policy
 or remove an existing authentication requirement to make a test pass.
+
+The login UI follows the configured PAM service's prompts, including separate
+verification challenges. Hidden responses are masked in the TUI. Use
+`-tui-login=false` for a line-oriented prompt with hidden terminal echo. Escape
+cancels either adapter. In the line-oriented prompt, Ctrl-C and Ctrl-D also cancel.
+When PAM requires a password change, the configured password stack provides the
+prompts and applies its policy. Use the distribution's supported recovery path
+if the stack cannot complete the change.
+
+Install the binary with ordinary mode 0755. Start direct login from your getty
+service with its expected root credentials. Configuration and theme files read
+before login must live in a root-controlled directory and be regular root-owned
+files without symlink components or group/other write permissions.
 
 ## Use a spare systemd VT
 

@@ -122,6 +122,7 @@ func (system *System) GetVT(xtty string, display int) (string, error) {
 	if xtty == "keep" {
 		// Use current TTY
 		cmd := system.commands.Command("tty")
+		cmd.Stdin = os.Stdin
 		out, err := cmd.Output()
 		if err != nil {
 			return "", err

@@ -104,6 +104,9 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 			return plan, fmt.Errorf("X session launch is not supported on %s (support tier: %s)", planner.goos, planner.supportTier)
 		}
 		plan.ExistingX = cfg.LockTTY && planner.displays.IsDisplayActive(cfg.Display)
+		if planner.deferUserResolution && plan.ExistingX {
+			return plan, fmt.Errorf("direct login cannot hand off to an existing X11 session without verified ownership")
+		}
 		plan.Display = cfg.Display
 		var err error
 		if !plan.ExistingX {
