@@ -49,6 +49,9 @@ type Selection struct {
 // Options are Streams, ProcessContext and the named operation types in operations.go.
 // Later options of the same type win. Operations acquire their own narrow resources.
 func RunSession(request Selection, opts ...any) (result error) {
+	if os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() {
+		return fmt.Errorf("GoCDM does not support installation with setuid or setgid")
+	}
 	streams := (Streams{}).defaults()
 	ctx := context.Background()
 	hostContext := false

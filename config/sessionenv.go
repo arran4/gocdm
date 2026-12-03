@@ -79,11 +79,7 @@ func BuildGettySessionEnv(opts GettyEnvOptions) ([]string, error) {
 		}
 	}
 
-	if opts.Account.UID == 0 {
-		envMap["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	} else {
-		envMap["PATH"] = "/usr/local/bin:/usr/bin:/bin"
-	}
+	envMap["PATH"] = AccountPath(opts.Account.UID)
 
 	shell := shellOrDefault(opts.Account.Shell)
 	envMap["USER"] = opts.Account.Username
@@ -98,21 +94,19 @@ func BuildGettySessionEnv(opts GettyEnvOptions) ([]string, error) {
 	}
 
 	for k, v := range EnvSliceToMap(opts.PamSessionEnv) {
-		envMap[k] = v
+		if envVarNamePattern.MatchString(k) && !strings.ContainsRune(v, '\x00') {
+			envMap[k] = v
+		}
 	}
 
-	// Ensure canonical identity remains populated if PAM left any entry empty.
-	if envMap["USER"] == "" {
-		envMap["USER"] = opts.Account.Username
-	}
-	if envMap["LOGNAME"] == "" {
-		envMap["LOGNAME"] = opts.Account.Username
-	}
-	if envMap["HOME"] == "" {
-		envMap["HOME"] = opts.Account.HomeDir
-	}
-	if envMap["SHELL"] == "" {
-		envMap["SHELL"] = shell
+	// PAM provides runtime placement and module-specific environment. The
+	// authenticated account remains the authority for identity and home.
+	envMap["USER"] = opts.Account.Username
+	envMap["LOGNAME"] = opts.Account.Username
+	envMap["HOME"] = opts.Account.HomeDir
+	envMap["SHELL"] = shell
+	if envMap["PATH"] == "" {
+		envMap["PATH"] = AccountPath(opts.Account.UID)
 	}
 
 	if err := applySessionTypeEnv(envMap, opts.SessionType, opts.SessionName, opts.DesktopSession, opts.CurrentDesktop); err != nil {
@@ -132,6 +126,14 @@ func BuildGettySessionEnv(opts GettyEnvOptions) ([]string, error) {
 	}
 
 	return EnvMapToSlice(envMap), nil
+}
+
+// AccountPath is the system search path used before the PAM session environment exists.
+func AccountPath(uid int) string {
+	if uid == 0 {
+		return "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	}
+	return "/usr/local/bin:/usr/bin:/bin"
 }
 
 // BuildUserSessionEnv enriches an already-authenticated user environment with session metadata.

@@ -1,0 +1,7 @@
+dialogrc="theme"
+countfrom=3
+xtty=31
+locktty=yes
+binlist=("probe")
+namelist=("Synthetic console")
+flaglist=("C")

@@ -188,6 +188,9 @@ func (system *System) LaunchXSessionWithOptions(opts LaunchOptions) error {
 }
 
 func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) (result error) {
+	if os.Geteuid() == 0 && opts.UID != nil && *opts.UID != 0 {
+		return fmt.Errorf("startx must be prepared under the target user's credentials")
+	}
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()

@@ -26,6 +26,10 @@ func generatedRunWithStreams(args []string, stdout, stderr io.Writer) int {
 }
 
 func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Self-exec helpers dispatch before parsing or acquiring a PAM transaction.
+	if code, handled := cli.InternalUserOperation(); handled {
+		return code
+	}
 	// The self-exec state helper must run before parsing, providers, TTY checks or PAM.
 	if code, handled := cli.InternalSaveState(); handled {
 		return code

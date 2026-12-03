@@ -29,7 +29,15 @@ func newAuthenticationServices() authenticationServices {
 			if request.ConsoleLogin {
 				return auth.NewConsoleConversation(streams.In, streams.Out, streams.Err, auth.ConversationContext{Context: ctx})
 			}
-			return dialog.NewConversation("Console Display Manager - Login", cfg.DialogRC, Version, dialog.ContextOption{Context: ctx}), nil
+			options := []any{dialog.ContextOption{Context: ctx}}
+			if os.Geteuid() == 0 && cfg.DialogRC != "" {
+				theme, err := readTheme(cfg.DialogRC, trustedConfigFiles{})
+				if err != nil {
+					return nil, err
+				}
+				options = append(options, dialog.ThemeOption{Theme: theme})
+			}
+			return dialog.NewConversation("Console Display Manager - Login", cfg.DialogRC, Version, options...), nil
 		},
 		tty: authenticationTTY, lookup: config.LookupAccount, passwdFile: "/etc/passwd",
 	}
