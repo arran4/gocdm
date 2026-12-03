@@ -1,0 +1,7 @@
+# Optional GoCDM example; install as ~/.cdmrc or /etc/cdmrc only after review.
+# Leave binlist unset to discover installed sessions and registered shells.
+countfrom=0
+xtty=keep
+locktty=no
+startxlog="/dev/null"
+serverargs=("-nolisten" "tcp")

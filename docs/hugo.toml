@@ -1,0 +1,12 @@
+baseURL = "https://arran4.github.io/gocdm/"
+locale = "en-us"
+title = "GoCDM"
+theme = "book"
+disableKinds = ["taxonomy", "term"]
+
+[params]
+BookTheme = "auto"
+BookSection = "docs"
+BookToC = true
+BookRepo = "https://github.com/arran4/gocdm"
+BookSearch = true

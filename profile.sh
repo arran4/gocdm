@@ -1,8 +1,6 @@
-#!/bin/bash
-# To avoid potential situation where gocdm(1) crashes on every TTY, here we
-# default to execute gocdm(1) on tty1 only, and leave other TTYs untouched.
-if [ "$(tty)" = '/dev/tty1' ]; then
-    [ -n "$GOCDM_SPAWN" ] && return
-    # Avoid executing gocdm(1) when X11 has already been started.
-    [ -z "$DISPLAY$SSH_TTY$(pgrep xinit)" ] && exec gocdm
+# Optional login-profile example: review before adding to your shell profile.
+# Keep the other virtual terminals available for recovery.
+if [ -z "${GOCDM_SPAWN:-}${DISPLAY:-}${WAYLAND_DISPLAY:-}${SSH_TTY:-}" ] &&
+   [ "$(tty)" = /dev/tty1 ]; then
+    exec gocdm -mode=user
 fi
