@@ -12,10 +12,12 @@ func Split(s string) ([]string, error) {
 	inSingle := false
 	inDouble := false
 	escaped := false
+	started := false
 	flush := func() {
-		if cur.Len() > 0 {
+		if started {
 			out = append(out, cur.String())
 			cur.Reset()
+			started = false
 		}
 	}
 	for _, r := range s {
@@ -26,14 +28,21 @@ func Split(s string) ([]string, error) {
 		}
 		switch r {
 		case '\\':
-			escaped = true
+			if inSingle {
+				cur.WriteRune(r)
+			} else {
+				escaped = true
+			}
+			started = true
 		case '\'':
+			started = true
 			if !inDouble {
 				inSingle = !inSingle
 			} else {
 				cur.WriteRune(r)
 			}
 		case '"':
+			started = true
 			if !inSingle {
 				inDouble = !inDouble
 			} else {
@@ -46,6 +55,7 @@ func Split(s string) ([]string, error) {
 				flush()
 			}
 		default:
+			started = true
 			cur.WriteRune(r)
 		}
 	}

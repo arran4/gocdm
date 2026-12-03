@@ -2,6 +2,7 @@ package config
 
 import (
 	"embed"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -59,18 +60,14 @@ func TestStableStateRoundTrip(t *testing.T) {
 
 func TestConfigurationKindValidation(t *testing.T) {
 	t.Parallel()
-	for _, raw := range []string{"C", "console", "W", "wayland", "X", "x11"} {
-		cfg := DefaultConfig()
-		cfg.BinList = []string{"command"}
-		cfg.FlagList = []string{raw}
-		if err := validateSessionLists(cfg); err != nil {
+	for _, raw := range []string{"C", "console", "W", "wayland", "X", "x11", "wayward"} {
+		_, err := ReadConfig(strings.NewReader(fmt.Sprintf(scenarioFixture(t, "kind.cdmrc.tmpl"), raw)))
+		if raw == "wayward" {
+			if err == nil || !strings.Contains(err.Error(), "flaglist entry 1") {
+				t.Fatalf("unknown kind not diagnosed at config boundary: %v", err)
+			}
+		} else if err != nil {
 			t.Fatalf("legacy kind %q rejected: %v", raw, err)
 		}
-	}
-	cfg := DefaultConfig()
-	cfg.BinList = []string{"command"}
-	cfg.FlagList = []string{"wayward"}
-	if err := validateSessionLists(cfg); err == nil {
-		t.Fatal("unknown kind accepted")
 	}
 }
