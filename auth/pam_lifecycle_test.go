@@ -157,7 +157,9 @@ func TestPAMTransactionFullLifecycleAndNotices(t *testing.T) {
 
 	notices := sess.DrainNotices()
 	var stdout, stderr bytes.Buffer
-	FlushNotices(notices, &stdout, &stderr)
+	if err := FlushNotices(notices, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
 
 	if !strings.Contains(stdout.String(), scenarioFixture(t, "PAMTransactionFullLifecycleAndNotices-dc316316.txt")) {
 		t.Fatalf("expected indented auth notice preserved on stdout, got %q", stdout.String())

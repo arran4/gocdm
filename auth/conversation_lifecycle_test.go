@@ -43,7 +43,7 @@ func TestPAMConversationUsesDistinctResponsesAndOrderedNotices(t *testing.T) {
 	t.Parallel()
 	conversation := &scriptedConversation{responses: []string{"entered-user", "password-response", "654321"}}
 	handle := &fakePAMHandle{pamUser: "canonical-user", onAuth: func(respond func(pamConvStyle, string) (string, error)) {
-		respond(convTextInfo, "Before identity")
+		_, _ = respond(convTextInfo, "Before identity")
 		for index, request := range []struct {
 			style pamConvStyle
 			text  string
@@ -53,8 +53,14 @@ func TestPAMConversationUsesDistinctResponsesAndOrderedNotices(t *testing.T) {
 				t.Fatalf("prompt %d did not receive its distinct response", index)
 			}
 		}
-		respond(convTextInfo, "Authentication complete")
-	}, onAcctMgmt: func(respond func(pamConvStyle, string) (string, error)) { respond(convErrorMsg, "Account notice") }, onOpen: func(respond func(pamConvStyle, string) (string, error)) { respond(convTextInfo, "Session notice") }, onClose: func(respond func(pamConvStyle, string) (string, error)) { respond(convTextInfo, "Logout notice") }}
+		_, _ = respond(convTextInfo, "Authentication complete")
+	}, onAcctMgmt: func(respond func(pamConvStyle, string) (string, error)) {
+		_, _ = respond(convErrorMsg, "Account notice")
+	}, onOpen: func(respond func(pamConvStyle, string) (string, error)) {
+		_, _ = respond(convTextInfo, "Session notice")
+	}, onClose: func(respond func(pamConvStyle, string) (string, error)) {
+		_, _ = respond(convTextInfo, "Logout notice")
+	}}
 	transaction, err := startFakeConversation(conversation, handle)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +99,9 @@ func TestPAMConversationCancellationCannotBeIgnoredByModule(t *testing.T) {
 			t.Parallel()
 			conversation := &scriptedConversation{failure: ErrConversationCancelled}
 			handle := &fakePAMHandle{}
-			prompt := func(respond func(pamConvStyle, string) (string, error)) { respond(convPromptEchoOff, "Challenge:") }
+			prompt := func(respond func(pamConvStyle, string) (string, error)) {
+				_, _ = respond(convPromptEchoOff, "Challenge:")
+			}
 			switch stage {
 			case "authentication":
 				handle.onAuth = prompt
@@ -155,7 +163,7 @@ func TestPAMEssentialFailuresPreserveCleanupCauses(t *testing.T) {
 				handle.envErr = failure
 			case "notice":
 				conversation.messageFailure = failure
-				handle.onAuth = func(respond func(pamConvStyle, string) (string, error)) { respond(convTextInfo, "Notice") }
+				handle.onAuth = func(respond func(pamConvStyle, string) (string, error)) { _, _ = respond(convTextInfo, "Notice") }
 			}
 			transaction, err := startFakeConversation(conversation, handle)
 			if stage == "environment" {
@@ -198,5 +206,35 @@ func TestPAMExpiredTokenUsesNewPromptsWithoutReauthentication(t *testing.T) {
 	}
 	if !reflect.DeepEqual(handle.events, []string{"set_tty:tty2", "authenticate", "acct_mgmt", "change_token", "get_user", "end"}) {
 		t.Fatalf("password policy order=%v", handle.events)
+	}
+}
+
+func TestOnlyCleanCredentialRejectionIsRetryable(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"ordinary rejection", "conversation failure", "cleanup failure", "account policy"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			conversation := &scriptedConversation{}
+			handle := &fakePAMHandle{authErr: ErrAuthenticationRejected}
+			switch scenario {
+			case "conversation failure":
+				conversation.failure = errors.New("input unavailable")
+				handle.onAuth = func(respond func(pamConvStyle, string) (string, error)) {
+					_, _ = respond(convPromptEchoOff, "Challenge:")
+				}
+			case "cleanup failure":
+				handle.endErr = errors.New("native end failed")
+			case "account policy":
+				handle.authErr = nil
+				handle.acctErr = ErrAuthenticationRejected
+			}
+			transaction, err := startFakeConversation(conversation, handle)
+			if err == nil || transaction != nil {
+				t.Fatal("failed authentication returned a transaction")
+			}
+			if RetryableAuthentication(err) != (scenario == "ordinary rejection") {
+				t.Fatalf("unsafe retry decision at %s: %v", scenario, err)
+			}
+		})
 	}
 }

@@ -118,7 +118,7 @@ func (a *pamAuthenticator) start(username string) func(func(pamConvStyle, string
 		transaction, err := pam.StartFunc(a.Service, username, func(style pam.Style, message string) (string, error) {
 			mapped, ok := mapPamStyle(style)
 			if !ok {
-				return "", fmt.Errorf("unsupported PAM style %d", style)
+				return converse(pamConvStyle(-1), message)
 			}
 			return converse(mapped, message)
 		})

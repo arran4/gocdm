@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"os/user"
 	"strconv"
 	"syscall"
 
@@ -298,16 +297,6 @@ func resolveSessionDirectory(homeDir string, chdir func(string) error, notices i
 // be followed by a valid number, and actually be a character device on the filesystem.
 func isSecureTTYPath(path string) bool {
 	return isSecureTTYPathWithStat(path, os.Stat)
-}
-
-func currentUsername() string {
-	if envUser := os.Getenv("USER"); envUser != "" {
-		return envUser
-	}
-	if u, err := user.Current(); err == nil {
-		return u.Username
-	}
-	return ""
 }
 
 func validateTTYStreams(dryRun bool, streams Streams, isTerminal func(int) bool) error {

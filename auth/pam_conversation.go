@@ -18,12 +18,18 @@ type CleanupError struct{ Err error }
 func (err *CleanupError) Error() string { return "PAM cleanup: " + err.Err.Error() }
 func (err *CleanupError) Unwrap() error { return err.Err }
 
+type ConversationError struct{ Err error }
+
+func (err *ConversationError) Error() string { return "PAM conversation: " + err.Err.Error() }
+func (err *ConversationError) Unwrap() error { return err.Err }
+
 // Retry only an ordinary credential rejection after successful teardown.
 // Policy, transport, cancellation and cleanup failures require a fresh action.
 func RetryableAuthentication(err error) bool {
 	var stage *StageError
 	var cleanup *CleanupError
-	return errors.Is(err, ErrAuthenticationRejected) && errors.As(err, &stage) && stage.Stage == "PAM authentication" && !errors.As(err, &cleanup) && !errors.Is(err, ErrConversationCancelled)
+	var conversation *ConversationError
+	return errors.Is(err, ErrAuthenticationRejected) && errors.As(err, &stage) && stage.Stage == "PAM authentication" && !errors.As(err, &cleanup) && !errors.As(err, &conversation) && !errors.Is(err, ErrConversationCancelled)
 }
 
 func (err *StageError) Error() string { return err.Stage + " failed: " + err.Err.Error() }
@@ -58,12 +64,13 @@ func (state *conversationState) respond(style pamConvStyle, text string) (string
 		}
 		response, err := state.conversation.Prompt(Prompt{Style: promptStyle, Text: text, Notices: state.pending.Drain()})
 		if err != nil {
+			err = &ConversationError{Err: err}
 			state.failure = err
 			state.reported = false
 		}
 		return response, err
 	default:
-		state.failure = fmt.Errorf("unsupported PAM conversation style %d", style)
+		state.failure = &ConversationError{Err: fmt.Errorf("unsupported PAM conversation style %d", style)}
 		state.reported = false
 		return "", state.failure
 	}
@@ -75,6 +82,9 @@ func (state *conversationState) finishStage(stage string, operation error) error
 	var delivery error
 	if notices := state.pending.Drain(); len(notices) > 0 {
 		delivery = state.conversation.Messages(notices)
+		if delivery != nil {
+			delivery = &ConversationError{Err: delivery}
+		}
 	}
 	if delivery != nil && state.failure == nil {
 		state.failure, delivery = delivery, nil

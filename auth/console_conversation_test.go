@@ -93,8 +93,8 @@ func TestConsoleFailuresAndOptionsAreLocal(t *testing.T) {
 func TestFixedCredentialsFailClosedOnAdditionalChallenges(t *testing.T) {
 	t.Parallel()
 	handle := &fakePAMHandle{onAuth: func(respond func(pamConvStyle, string) (string, error)) {
-		respond(convPromptEchoOff, "First challenge:")
-		respond(convPromptEchoOff, "Second challenge:")
+		_, _ = respond(convPromptEchoOff, "First challenge:")
+		_, _ = respond(convPromptEchoOff, "Second challenge:")
 	}}
 	transaction, err := runPAMAuthenticate("alice", "initial-response", "tty2", func(respond func(pamConvStyle, string) (string, error)) (pamHandle, error) {
 		handle.conv = respond

@@ -90,17 +90,20 @@ func (conversation *ConsoleConversation) Prompt(prompt Prompt) (string, error) {
 	if err := conversation.Messages(prompt.Notices); err != nil {
 		return "", err
 	}
-	if _, err := fmt.Fprint(conversation.output, prompt.Text); err != nil {
-		return "", err
-	}
 	fd := -1
 	if file, ok := conversation.input.(interface{ Fd() uintptr }); ok {
 		fd = int(file.Fd())
 	}
 	if (!conversation.passwordOverride || prompt.Style == PromptVisible) && fd >= 0 && term.IsTerminal(fd) {
-		response, err := readTerminalResponse(conversation.context, fd, prompt.Style, conversation.output)
+		response, err := readTerminalResponse(conversation.context, fd, prompt.Style, prompt.Text, conversation.output)
 		_, newlineErr := fmt.Fprintln(conversation.output)
+		if err != nil || newlineErr != nil {
+			return "", errors.Join(err, newlineErr)
+		}
 		return response, errors.Join(err, newlineErr)
+	}
+	if _, err := fmt.Fprint(conversation.output, prompt.Text); err != nil {
+		return "", err
 	}
 	switch prompt.Style {
 	case PromptVisible:

@@ -16,7 +16,7 @@ import (
 // Raw input makes Ctrl-C/D/Escape explicit cancellation instead of process exit.
 // Polling bounds cancellation latency without a blocked input goroutine. The
 // caller's actual terminal state is restored on every return path.
-func readTerminalResponse(ctx context.Context, fd int, style PromptStyle, output io.Writer) (response string, result error) {
+func readTerminalResponse(ctx context.Context, fd int, style PromptStyle, label string, output io.Writer) (response string, result error) {
 	if style != PromptVisible && style != PromptHidden {
 		return "", fmt.Errorf("unsupported prompt style %d", style)
 	}
@@ -29,6 +29,11 @@ func readTerminalResponse(ctx context.Context, fd int, style PromptStyle, output
 			result = errors.Join(result, fmt.Errorf("restore authentication terminal: %w", err))
 		}
 	}()
+	// Disable kernel echo before publishing a hidden prompt, so immediately
+	// entered input cannot race terminal setup and appear on the screen.
+	if _, err := io.WriteString(output, label); err != nil {
+		return "", err
+	}
 	var contents []byte
 	for {
 		if err := ctx.Err(); err != nil {
