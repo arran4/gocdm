@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"strings"
@@ -398,72 +399,43 @@ func TestResolveOperatingMode(t *testing.T) {
 }
 
 func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
 
-	origReadlink := osReadlink
-	origStat := osStat
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	origIsTerminal := IsTerminal
-	origNewAuth := NewAuthenticator
-	origPrompt := PromptCredentials
-	origTuiPrompt := TuiPromptCredentials
-	origLookPath := ExecLookPath
-	origDrop := DropPrivilegesFn
-	origExec := ExecProgramFn
-	t.Cleanup(func() {
-		osReadlink = origReadlink
-		osStat = origStat
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-		IsTerminal = origIsTerminal
-		NewAuthenticator = origNewAuth
-		PromptCredentials = origPrompt
-		TuiPromptCredentials = origTuiPrompt
-		ExecLookPath = origLookPath
-		DropPrivilegesFn = origDrop
-		ExecProgramFn = origExec
-	})
-
-	osReadlink = func(p string) (string, error) {
+	scenario.process.Readlink = func(p string) (string, error) {
 		if p == "/proc/self/fd/0" || p == "/proc/self/fd/1" || p == "/proc/self/fd/2" {
 			return "/dev/tty1", nil
 		}
 		return "", os.ErrNotExist
 	}
-	osStat = func(p string) (os.FileInfo, error) {
+	scenario.process.Stat = func(p string) (os.FileInfo, error) {
 		if p == "/dev/tty1" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
 		return nil, os.ErrNotExist
 	}
-	osGetuid = func() int { return 1000 }
-	osGeteuid = func() int { return 1000 }
-	IsTerminal = func(int) bool { return true }
+	scenario.process.UID = 1000
+	scenario.process.EUID = 1000
+	scenario.process.IsTerminal = func(int) bool { return true }
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		t.Fatal("NewAuthenticator must not be called in post-login autostart mode")
 		return nil
 	}
-	PromptCredentials = func(io.Reader, io.Writer) (string, string, error) {
+	scenario.authentication.prompt = func(io.Reader, io.Writer) (string, string, error) {
 		t.Fatal("PromptCredentials must not be called in post-login autostart mode")
 		return "", "", nil
 	}
-	TuiPromptCredentials = func(string, string, string, func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
 		t.Fatal("TuiPromptCredentials must not be called in post-login autostart mode")
 		return "", "", nil
 	}
-	DropPrivilegesFn = func(string) error {
-		t.Fatal("DropPrivilegesFn must not be called in post-login autostart mode")
-		return nil
-	}
-	ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 
 	var execCalled bool
-	ExecProgramFn = func(binary string, args []string, env []string) error {
+	scenario.executor.programs.exec = func(binary string, args []string, env []string) error {
 		execCalled = true
 		return nil
 	}
@@ -477,7 +449,7 @@ func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 	}
 
 	exited := false
-	RunSession(Selection{ConfigPath: configPath}, func(c int) {
+	scenario.run(Selection{ConfigPath: configPath}, func(c int) {
 		exited = true
 		t.Fatalf("unexpected exit(%d)", c)
 	})
@@ -499,47 +471,13 @@ func (a countingAuthenticator) Authenticate(username, password string) (auth.Log
 }
 
 func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
 
-	origReadlink := osReadlink
-	origStat := osStat
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	origReadLoginUID := readLoginUID
-	origIsTerminal := IsTerminal
-	origNewAuth := NewAuthenticator
-	origTuiPrompt := TuiPromptCredentials
-	origLookPath := ExecLookPath
-	origDrop := DropPrivilegesFn
-	origExec := ExecProgramFn
-	origChdir := ChdirFn
-	origSaveState := SaveStateFn
-	origPrepareTTY := PrepareTTYFn
-	origRunSupervised := RunSupervisedSessionFn
-	origSaveStateAsUser := SaveStateAsUserFn
-	t.Cleanup(func() {
-		osReadlink = origReadlink
-		osStat = origStat
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-		readLoginUID = origReadLoginUID
-		IsTerminal = origIsTerminal
-		NewAuthenticator = origNewAuth
-		TuiPromptCredentials = origTuiPrompt
-		ExecLookPath = origLookPath
-		DropPrivilegesFn = origDrop
-		ExecProgramFn = origExec
-		ChdirFn = origChdir
-		SaveStateFn = origSaveState
-		PrepareTTYFn = origPrepareTTY
-		RunSupervisedSessionFn = origRunSupervised
-		SaveStateAsUserFn = origSaveStateAsUser
-	})
-	ChdirFn = func(dir string) error { return nil }
-	SaveStateFn = func(home, lastSession string, expectedUID int) error { return nil }
-	PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error { return nil }
+	scenario.executor.state.save = func(home, lastSession string, expectedUID int) error { return nil }
+	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
 
 	for _, k := range []string{
 		"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT",
@@ -547,37 +485,36 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	} {
 		t.Setenv(k, "")
 	}
-
-	osReadlink = func(p string) (string, error) {
+	scenario.process.Readlink = func(p string) (string, error) {
 		if p == "/proc/self/fd/0" || p == "/proc/self/fd/1" {
 			return "/dev/tty1", nil
 		}
 		return "", os.ErrNotExist
 	}
-	osStat = func(p string) (os.FileInfo, error) {
+	scenario.process.Stat = func(p string) (os.FileInfo, error) {
 		if p == "/dev/tty1" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
 		return nil, os.ErrNotExist
 	}
-	osGetuid = func() int { return 0 }
-	osGeteuid = func() int { return 0 }
-	readLoginUID = func() (uint32, bool) { return unsetLoginUID, true }
-	IsTerminal = func(int) bool { return true }
+	scenario.process.UID = 0
+	scenario.process.EUID = 0
+	scenario.process.ReadLoginUID = func() (uint32, bool) { return unsetLoginUID, true }
+	scenario.process.IsTerminal = func(int) bool { return true }
 
 	authCalls := 0
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		return countingAuthenticator{calls: &authCalls}
 	}
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		err := authFunc("demo", "secret")
 		return "demo", "secret", err
 	}
-	ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 
 	var droppedUser string
 	var execCalled bool
-	RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 		if spec.Account != nil {
 			droppedUser = spec.Account.Username
 		}
@@ -594,14 +531,9 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	origPasswd := PasswdFilePath
-	origPamEnv := PamEnvConfPath
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
-	t.Cleanup(func() {
-		PasswdFilePath = origPasswd
-		PamEnvConfPath = origPamEnv
-	})
+
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	configPath := tmpDir + "/cdmrc"
 	content := "binlist=(\"echo ok\")\nnamelist=(\"Ok\")\nflaglist=(\"C\")\n"
@@ -611,7 +543,7 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 
 	exited := false
 	code := -1
-	RunSession(Selection{ConfigPath: configPath}, func(c int) {
+	scenario.run(Selection{ConfigPath: configPath}, func(c int) {
 		exited = true
 		code = c
 	})
@@ -631,31 +563,9 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 }
 
 func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
-
-	origReadlink := osReadlink
-	origStat := osStat
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	origReadLoginUID := readLoginUID
-	origIsTerminal := IsTerminal
-	origNewAuth := NewAuthenticator
-	origDrop := DropPrivilegesFn
-	origLookPath := ExecLookPath
-	origExec := ExecProgramFn
-	t.Cleanup(func() {
-		osReadlink = origReadlink
-		osStat = origStat
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-		readLoginUID = origReadLoginUID
-		IsTerminal = origIsTerminal
-		NewAuthenticator = origNewAuth
-		DropPrivilegesFn = origDrop
-		ExecLookPath = origLookPath
-		ExecProgramFn = origExec
-	})
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
 
 	for _, k := range []string{
 		"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT",
@@ -663,25 +573,19 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 	} {
 		t.Setenv(k, "")
 	}
-
-	osReadlink = func(p string) (string, error) { return "/dev/tty1", nil }
-	osStat = func(p string) (os.FileInfo, error) { return mockFileInfo{mode: os.ModeCharDevice}, nil }
-	osGetuid = func() int { return 0 }
-	osGeteuid = func() int { return 0 }
-	readLoginUID = func() (uint32, bool) { return unsetLoginUID, true }
-	IsTerminal = func(int) bool { return true }
-
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.process.Readlink = func(p string) (string, error) { return "/dev/tty1", nil }
+	scenario.process.Stat = func(p string) (os.FileInfo, error) { return mockFileInfo{mode: os.ModeCharDevice}, nil }
+	scenario.process.UID = 0
+	scenario.process.EUID = 0
+	scenario.process.ReadLoginUID = func() (uint32, bool) { return unsetLoginUID, true }
+	scenario.process.IsTerminal = func(int) bool { return true }
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		t.Fatal("NewAuthenticator must not be called with -login=false")
 		return nil
 	}
-	DropPrivilegesFn = func(string) error {
-		t.Fatal("DropPrivilegesFn must not be called with -login=false")
-		return nil
-	}
-	ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 	execCalled := false
-	ExecProgramFn = func(string, []string, []string) error {
+	scenario.executor.programs.exec = func(string, []string, []string) error {
 		execCalled = true
 		return nil
 	}
@@ -692,8 +596,7 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Ok\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	RunSession(Selection{ConfigPath: configPath, Mode: ModeSelectUser}, func(c int) {
+	scenario.run(Selection{ConfigPath: configPath, Mode: ModeSelectUser}, func(c int) {
 		t.Fatalf("unexpected exit(%d)", c)
 	})
 	if !execCalled {
@@ -702,46 +605,32 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 }
 
 func TestRunNonRootExplicitLoginFailsBeforeAuth(t *testing.T) {
-	mockUnsupported(t)
+	scenario := newSessionScenario(t)
+	mockUnsupported(t, scenario)
 
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	origNewAuth := NewAuthenticator
-	origPrompt := PromptCredentials
-	origTuiPrompt := TuiPromptCredentials
-	t.Cleanup(func() {
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-		NewAuthenticator = origNewAuth
-		PromptCredentials = origPrompt
-		TuiPromptCredentials = origTuiPrompt
-	})
-
-	osGetuid = func() int { return 1000 }
-	osGeteuid = func() int { return 1000 }
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.process.UID = 1000
+	scenario.process.EUID = 1000
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		t.Fatal("NewAuthenticator must not be called when non-root -login is rejected")
 		return nil
 	}
-	PromptCredentials = func(io.Reader, io.Writer) (string, string, error) {
+	scenario.authentication.prompt = func(io.Reader, io.Writer) (string, string, error) {
 		t.Fatal("PromptCredentials must not be called when non-root -login is rejected")
 		return "", "", nil
 	}
-	TuiPromptCredentials = func(string, string, string, func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
 		t.Fatal("TuiPromptCredentials must not be called when non-root -login is rejected")
 		return "", "", nil
 	}
 
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
+	var outputBuffer bytes.Buffer
+	scenario.streams.Err = &outputBuffer
 
 	exited := false
 	code := -1
-	RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
+	scenario.run(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
+
+	out := outputBuffer.Bytes()
 
 	if !exited || code != 1 {
 		t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)

@@ -1,0 +1,101 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/arran4/gocdm/cmd"
+	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/session"
+)
+
+type selectionFiles struct {
+	home      func() (string, error)
+	loadUser  func(string, *config.AccountInfo) (*config.Config, error)
+	loadState func(string, int) (*config.State, error)
+}
+
+type sessionSelector struct {
+	files    selectionFiles
+	discover func(string) ([]session.Session, error)
+	menu     func(string, []string, []string, int, int, string, string) (int, error)
+}
+
+func newSessionSelector() sessionSelector {
+	return sessionSelector{
+		files: selectionFiles{home: os.UserHomeDir, loadUser: func(path string, account *config.AccountInfo) (*config.Config, error) {
+			return config.LoadConfigForUser(path, account.HomeDir, account.UID, os.Geteuid() == 0 && account.UID != 0)
+		}, loadState: config.LoadStateForUser},
+		discover: session.DiscoverSessions,
+		menu: func(title string, names, details []string, start, index int, theme, version string) (int, error) {
+			return dialog.ShowMenu(title, names, details, start, index, theme, version)
+		},
+	}
+}
+
+func chooseSession(request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+	return newSessionSelector().choose(request, mode, cfg, account, streams)
+}
+
+func (selector sessionSelector) choose(request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+	var home string
+	state := &config.State{}
+	if mode == ModeGettyLogin {
+		home = account.HomeDir
+		var err error
+		cfg, err = selector.files.loadUser(request.ConfigPath, account)
+		if err != nil {
+			return SessionChoice{}, fmt.Errorf("Error loading config: %w", err)
+		}
+		if config.ValidateHomeDir(home) == nil {
+			loaded, err := selector.files.loadState(home, account.UID)
+			if err != nil {
+				fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err)
+			} else {
+				state = loaded
+			}
+		}
+	} else {
+		var err error
+		home, err = selector.files.home()
+		if err != nil {
+			fmt.Fprintf(streams.Err, "Warning: cannot determine user home: %v\n", err)
+		}
+		if home != "" {
+			loaded, err := selector.files.loadState(home, -1)
+			if err != nil {
+				fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err)
+			} else {
+				state = loaded
+			}
+		}
+	}
+	discoveryHome := home
+	if mode == ModeGettyLogin && config.ValidateHomeDir(home) != nil {
+		discoveryHome = ""
+	}
+	sessions, err := resolveSessions(cfg, discoveryHome, selector.discover)
+	if err != nil {
+		return SessionChoice{}, err
+	}
+	index := 0
+	if len(sessions) != 1 || request.ForceMenu {
+		names, details := make([]string, len(sessions)), make([]string, len(sessions))
+		for i, session := range sessions {
+			names[i] = session.Name
+			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", session.Name, session.Exec, session.Type, session.Path)
+			if session.Name == state.LastSession {
+				index = i
+			}
+		}
+		index, err = selector.menu("Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
+		if err != nil {
+			return SessionChoice{}, &cmd.ErrExitCode{Code: 2, Err: fmt.Errorf("Selection cancelled or error: %w", err)}
+		}
+	}
+	if index < 0 || index >= len(sessions) {
+		return SessionChoice{}, fmt.Errorf("Invalid selection index: %d", index)
+	}
+	return SessionChoice{Config: cfg, Session: sessions[index], Home: home}, nil
+}

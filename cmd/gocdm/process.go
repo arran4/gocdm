@@ -31,6 +31,9 @@ func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return code
 	}
 	root, err := NewRootWithOptions("gocdm", cli.Version, commit, date, RootOptions{
+		action: cli.SessionAction(func(request cli.Selection) error {
+			return cli.RunSession(request, cli.Streams{In: stdin, Out: stdout, Err: stderr})
+		}),
 		IO: CommandIO{
 			Stdin:  stdin,
 			Stdout: stdout,

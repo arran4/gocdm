@@ -1,8 +1,8 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -81,70 +81,23 @@ func (a spyAuthenticator) Authenticate(username, password string) (auth.LoginSes
 	return a.session, nil
 }
 
-func setupGettyContextTestEnv(t *testing.T) {
+func setupGettyContextTestEnv(t *testing.T) *sessionScenario {
 	t.Helper()
-	mockUnsupported(t)
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	origIsTerminal := IsTerminal
-	origNewAuth := NewAuthenticator
-	origTuiPrompt := TuiPromptCredentials
-	origPrompt := PromptCredentials
-	origLookPath := ExecLookPath
-	origDrop := DropPrivilegesFn
-	origExec := ExecProgramFn
-	origDiscover := DiscoverSessionsFn
-	origLookup := LookupAccountFn
-	origChdir := ChdirFn
-	origSaveState := SaveStateFn
-	origSaveStateAsUser := SaveStateAsUserFn
-	origPrepareTTY := PrepareTTYFn
-	origRunSupervised := RunSupervisedSessionFn
-	origLaunchSupervisedX := LaunchSupervisedXSessionFn
-	origNoticesStdout := NoticesStdout
-	origNoticesStderr := NoticesStderr
-	origReadlink := osReadlink
-	origPasswd := PasswdFilePath
-	origPamEnv := PamEnvConfPath
-	origSysCfg := config.SystemConfigPath
-
-	t.Cleanup(func() {
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-		IsTerminal = origIsTerminal
-		NewAuthenticator = origNewAuth
-		TuiPromptCredentials = origTuiPrompt
-		PromptCredentials = origPrompt
-		ExecLookPath = origLookPath
-		DropPrivilegesFn = origDrop
-		ExecProgramFn = origExec
-		DiscoverSessionsFn = origDiscover
-		LookupAccountFn = origLookup
-		ChdirFn = origChdir
-		SaveStateFn = origSaveState
-		SaveStateAsUserFn = origSaveStateAsUser
-		PrepareTTYFn = origPrepareTTY
-		RunSupervisedSessionFn = origRunSupervised
-		LaunchSupervisedXSessionFn = origLaunchSupervisedX
-		NoticesStdout = origNoticesStdout
-		NoticesStderr = origNoticesStderr
-		osReadlink = origReadlink
-		PasswdFilePath = origPasswd
-		PamEnvConfPath = origPamEnv
-		config.SystemConfigPath = origSysCfg
-	})
-
-	osGetuid = func() int { return 0 }
-	osGeteuid = func() int { return 0 }
-	IsTerminal = func(int) bool { return true }
-	PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	for _, k := range []string{"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT"} {
-		t.Setenv(k, "")
+	scenario := newSessionScenario(t)
+	mockUnsupported(t, scenario)
+	scenario.process.UID, scenario.process.EUID = 0, 0
+	scenario.process.IsTerminal = func(int) bool { return true }
+	scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
+	originalSystemConfig := config.SystemConfigPath
+	t.Cleanup(func() { config.SystemConfigPath = originalSystemConfig })
+	for _, name := range []string{"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT"} {
+		t.Setenv(name, "")
 	}
+	return scenario
 }
 
 func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) {
-	setupGettyContextTestEnv(t)
+	scenario := setupGettyContextTestEnv(t)
 
 	tmpDir := t.TempDir()
 	rootHome := filepath.Join(tmpDir, "root-home")
@@ -184,8 +137,8 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	// Launcher environment points HOME at rootHome with a secret that must not leak.
 	t.Setenv("HOME", rootHome)
@@ -193,22 +146,20 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	t.Setenv("LEAKED_SECRET", "top-secret-value")
 
 	var discoveredHome string
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		discoveredHome = userHome
 		return []session.Session{{Name: "alice-zsh", Exec: "/bin/zsh", Type: "C"}}, nil
 	}
-
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		return spyAuthenticator{session: &spyLoginSession{pamEnv: []string{"XDG_RUNTIME_DIR=/run/user/1001"}}}
 	}
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
-
-	ExecLookPath = func(file string) (string, error) { return file, nil }
+	scenario.planner.lookPath = func(file string) (string, error) { return file, nil }
 
 	var savedHome, savedSession string
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		savedHome = acct.HomeDir
 		savedSession = lastSession
 		if acct.UID != uid {
@@ -218,14 +169,14 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	}
 
 	var capturedSpec SupervisedSessionSpec
-	RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 		capturedSpec = spec
 		return 0, nil
 	}
 
 	var exited bool
 	var exitCode int
-	RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; exitCode = c })
+	scenario.run(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; exitCode = c })
 
 	if !exited || exitCode != 0 {
 		t.Fatalf("expected exit(0), got exited=%v code=%d", exited, exitCode)
@@ -252,7 +203,7 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 }
 
 func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
-	setupGettyContextTestEnv(t)
+	scenario := setupGettyContextTestEnv(t)
 
 	tmpDir := t.TempDir()
 	aliceHome := filepath.Join(tmpDir, "alice")
@@ -268,8 +219,8 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
 	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Shell\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
@@ -277,26 +228,26 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 	}
 
 	var events []string
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		return spyAuthenticator{events: &events, session: &spyLoginSession{events: &events}}
 	}
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
-	ExecLookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-	PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
+	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
+	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
 		events = append(events, "prepare_tty")
 		return func() error {
 			events = append(events, "restore_tty")
 			return nil
 		}, "", nil
 	}
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		events = append(events, "save_state_as_user")
 		return nil
 	}
 	var gotSpec SupervisedSessionSpec
-	RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 		gotSpec = spec
 		events = append(events, "supervise")
 		return 0, nil
@@ -304,7 +255,7 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 
 	var exited bool
 	var exitCode int
-	RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
+	scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
 
 	if !exited || exitCode != 0 {
 		t.Fatalf("expected exit(0), got exited=%v code=%d", exited, exitCode)
@@ -330,7 +281,7 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 }
 
 func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
-	setupGettyContextTestEnv(t)
+	scenario := setupGettyContextTestEnv(t)
 
 	tmpDir := t.TempDir()
 	missingHome := filepath.Join(tmpDir, "does-not-exist")
@@ -342,41 +293,38 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
 	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	NewAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 		return spyAuthenticator{session: &spyLoginSession{}}
 	}
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
-	ExecLookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		return os.ErrNotExist
 	}
 
 	var capturedSpec SupervisedSessionSpec
-	RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 		capturedSpec = spec
 		return 0, nil
 	}
 
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
+	var outputBuffer bytes.Buffer
+	scenario.streams.Err = &outputBuffer
 
 	var exited bool
 	var exitCode int
-	RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
-	_ = w.Close()
-	errOut, _ := io.ReadAll(r)
+	scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
+
+	errOut := outputBuffer.Bytes()
 
 	if !exited || exitCode != 0 {
 		t.Fatalf("expected exit(0), got exited=%v code=%d", exited, exitCode)
@@ -395,33 +343,33 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 
 func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 	t.Run("account lookup failure closes PAM session", func(t *testing.T) {
-		setupGettyContextTestEnv(t)
+		scenario := setupGettyContextTestEnv(t)
 		tmpDir := t.TempDir()
 		passwdPath := filepath.Join(tmpDir, "passwd")
 		if err := os.WriteFile(passwdPath, []byte("root:x:0:0:root:/root:/bin/sh\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		PasswdFilePath = passwdPath
+		scenario.authentication.passwdFile = passwdPath
 		cfgPath := filepath.Join(tmpDir, "cdmrc")
 		if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
 		var closed bool
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: &spyLoginSession{closeCalled: &closed}}
 		}
-		TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 			return "ghost", "pw", authFunc("ghost", "pw")
 		}
-		RunSupervisedSessionFn = func(SupervisedSessionSpec) (int, error) {
+		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
 			t.Fatal("RunSupervisedSessionFn must not be called when account lookup fails")
 			return 1, nil
 		}
 
 		exited := false
 		code := -1
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 {
 			t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 		}
@@ -431,7 +379,7 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 	})
 
 	t.Run("session env build failure exits instead of falling back to os.Environ", func(t *testing.T) {
-		setupGettyContextTestEnv(t)
+		scenario := setupGettyContextTestEnv(t)
 		tmpDir := t.TempDir()
 		aliceHome := filepath.Join(tmpDir, "alice")
 		if err := os.MkdirAll(aliceHome, 0o755); err != nil {
@@ -441,9 +389,9 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		if err := os.WriteFile(passwdPath, []byte(fmt.Sprintf("alice:x:1001:1001:Alice:%s:/bin/bash\n", aliceHome)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		PasswdFilePath = passwdPath
+		scenario.authentication.passwdFile = passwdPath
 		// Point PamEnvConfPath to a directory so BuildGettySessionEnv fails.
-		PamEnvConfPath = tmpDir
+		scenario.executor.environment.pamEnvFile = tmpDir
 
 		cfgPath := filepath.Join(tmpDir, "cdmrc")
 		if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
@@ -451,21 +399,21 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		}
 
 		var closed bool
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: &spyLoginSession{closeCalled: &closed}}
 		}
-		TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 			return "alice", "pw", authFunc("alice", "pw")
 		}
-		ExecLookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-		RunSupervisedSessionFn = func(SupervisedSessionSpec) (int, error) {
+		scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
+		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
 			t.Fatal("RunSupervisedSessionFn must not be called when env construction fails")
 			return 1, nil
 		}
 
 		exited := false
 		code := -1
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 {
 			t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 		}
@@ -476,13 +424,13 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 }
 
 func TestUserSessionModePreservesInheritedEnvAndCWD(t *testing.T) {
-	setupGettyContextTestEnv(t)
+	scenario := setupGettyContextTestEnv(t)
 	uid := os.Getuid()
 	if uid == 0 {
 		uid = 1000
 	}
-	osGetuid = func() int { return uid }
-	osGeteuid = func() int { return uid }
+	scenario.process.UID = uid
+	scenario.process.EUID = uid
 
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
@@ -492,28 +440,18 @@ func TestUserSessionModePreservesInheritedEnvAndCWD(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	ChdirFn = func(string) error {
-		t.Fatal("ChdirFn must not be called in already-authenticated user mode")
-		return nil
-	}
-	DropPrivilegesFn = func(string) error {
-		t.Fatal("DropPrivilegesFn must not be called in user mode")
-		return nil
-	}
-	RunSupervisedSessionFn = func(SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
 		t.Fatal("RunSupervisedSessionFn must not be called in user mode")
 		return 1, nil
 	}
-	ExecLookPath = func(file string) (string, error) { return "/bin/" + file, nil }
+	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
 
 	var capturedEnv []string
-	ExecProgramFn = func(binary string, args []string, env []string) error {
+	scenario.executor.programs.exec = func(binary string, args []string, env []string) error {
 		capturedEnv = env
 		return nil
 	}
-
-	RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
+	scenario.run(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
 
 	envMap := config.EnvSliceToMap(capturedEnv)
 	if envMap["USER_CUSTOM_TOKEN"] != "keep-me" {

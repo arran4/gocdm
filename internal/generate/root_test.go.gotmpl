@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+ "path/filepath"
 	"testing"
 	"{{.PackagePath}}/cmd"
  "{{.PackagePath}}/cli"
@@ -364,4 +365,11 @@ func TestRootContextOwnsApplicationOperation(t *testing.T) {
  if err:=root.Execute([]string{"version"});err!=nil{t.Fatal(err)}
  if err:=root.Execute([]string{"help"});err!=nil{t.Fatal(err)}
  if calls!=1 || !strings.Contains(stdout.String(),"Version: test") {t.Fatalf("calls=%d stdout=%q",calls,stdout.String())}
+}
+
+func TestProcessStreamsCaptureApplicationError(t *testing.T) {
+ var stdout,stderr bytes.Buffer
+ missing:=filepath.Join(t.TempDir(),"missing-config")
+ code:=generatedRunWithIO([]string{"-mode=user","-config",missing,"-dry-run"},nil,&stdout,&stderr)
+ if code!=1 || stdout.Len()!=0 || !strings.Contains(stderr.String(),"Error loading config") || !strings.Contains(stderr.String(),missing) {t.Fatalf("status=%d stdout=%q stderr=%q",code,stdout.String(),stderr.String())}
 }

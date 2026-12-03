@@ -160,7 +160,7 @@ func TestRunSupervisedSessionChildLifecycle(t *testing.T) {
 }
 
 func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
-	setupGettyContextTestEnv(t)
+	scenario := setupGettyContextTestEnv(t)
 
 	tmpDir := t.TempDir()
 	aliceHome := filepath.Join(tmpDir, "alice")
@@ -176,42 +176,40 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
 	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Zsh\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	osReadlink = func(p string) (string, error) {
+	scenario.process.Readlink = func(p string) (string, error) {
 		if p == "/proc/self/fd/0" {
 			return "/dev/tty2", nil
 		}
 		return "", os.ErrNotExist
 	}
-	origStat := osStat
-	osStat = func(p string) (os.FileInfo, error) {
+	origStat := scenario.process.Stat
+	scenario.process.Stat = func(p string) (os.FileInfo, error) {
 		if p == "/dev/tty2" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
 		return origStat(p)
 	}
-	t.Cleanup(func() { osStat = origStat })
 
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
-	ExecLookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
 	}
 
 	t.Run("delivers notices once sets PAM VT metadata and cleans up on non-zero child exit", func(t *testing.T) {
 		var events []string
 		var noticeOut, noticeErr bytes.Buffer
-		NoticesStdout = &noticeOut
-		NoticesStderr = &noticeErr
+		scenario.executor.environment.notices.Out = &noticeOut
+		scenario.executor.environment.notices.Err = &noticeErr
 
 		sess := &spyLoginSession{
 			username: "alice",
@@ -223,24 +221,24 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 				{Style: auth.NoticeError, Text: "Warning: quota near limit"},
 			},
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
 			return func() error {
 				events = append(events, "restore_tty")
 				return nil
 			}, "2", nil
 		}
-		RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+		scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 			events = append(events, "supervise")
 			return 17, nil
 		}
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 
 		if !exited || code != 17 {
 			t.Fatalf("expected child exit code 17, got exited=%v code=%d", exited, code)
@@ -275,23 +273,23 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 	t.Run("repeated sequential logins each open and close cleanly", func(t *testing.T) {
 		for round := 1; round <= 2; round++ {
 			var noticeOut, noticeErr bytes.Buffer
-			NoticesStdout = &noticeOut
-			NoticesStderr = &noticeErr
+			scenario.executor.environment.notices.Out = &noticeOut
+			scenario.executor.environment.notices.Err = &noticeErr
 			var closed bool
 			sess := &spyLoginSession{
 				username:    "alice",
 				closeCalled: &closed,
 				notices:     []auth.Notice{{Style: auth.NoticeInfo, Text: fmt.Sprintf("MOTD-%d", round)}},
 			}
-			NewAuthenticator = func(string) auth.Authenticator {
+			scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 				return spyAuthenticator{session: sess}
 			}
-			RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+			scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 				return 0, nil
 			}
 			var exited bool
 			var code int
-			RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+			scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 			if !exited || code != 0 || !closed {
 				t.Fatalf("round %d failed: exited=%v code=%d closed=%v", round, exited, code, closed)
 			}
@@ -308,16 +306,16 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 			openErr:     errors.New("open failed"),
 			closeCalled: &closed,
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: sess}
 		}
-		RunSupervisedSessionFn = func(SupervisedSessionSpec) (int, error) {
+		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
 			t.Fatal("must not start child when OpenSession fails")
 			return 0, nil
 		}
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 || !closed {
 			t.Fatalf("expected exit(1) and closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -336,10 +334,10 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 			events:      &events,
 			closeCalled: &closed,
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
 			return func() error {
 				events = append(events, "restore_tty")
@@ -348,7 +346,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 		}
 
 		var launchOptsUsed bool
-		LaunchSupervisedXSessionFn = func(opts x11.LaunchOptions) error {
+		scenario.executor.programs.launchX = func(opts x11.LaunchOptions) error {
 			launchOptsUsed = true
 			events = append(events, "launch_x")
 			if opts.UID == nil || *opts.UID != uid || opts.Dir != aliceHome {
@@ -359,7 +357,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: xCfg}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: xCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed || !launchOptsUsed {
 			t.Fatalf("X supervision failed: exited=%v code=%d closed=%v launchOptsUsed=%v", exited, code, closed, launchOptsUsed)
 		}
@@ -367,8 +365,11 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 }
 
 func TestRunInternalSaveStateRefusesRoot(t *testing.T) {
-	setupGettyContextTestEnv(t)
-	osGeteuid = func() int { return 0 }
+	if os.Geteuid() != 0 {
+		t.Skip("requires a real root subprocess; no privilege-check seam")
+	}
+	scenario := setupGettyContextTestEnv(t)
+	scenario.process.EUID = 0
 	t.Setenv("GOCDM_INTERNAL_SAVE_STATE", "1")
 	t.Setenv("GOCDM_STATE_HOME", t.TempDir())
 	t.Setenv("GOCDM_STATE_SESSION", "zsh")
@@ -407,21 +408,18 @@ func TestCompiledInternalSaveStateHelper(t *testing.T) {
 }
 
 func TestAccountCredentialFailClosedAsRoot(t *testing.T) {
-	origKernelEuid := kernelGeteuid
-	t.Cleanup(func() { kernelGeteuid = origKernelEuid })
-	kernelGeteuid = func() int { return 0 }
 
-	if _, err := accountCredential(nil); err == nil {
+	if _, err := buildAccountCredential(nil); err == nil {
 		t.Fatal("expected error when running as root with nil AccountInfo")
 	}
-	if _, err := accountCredential(&config.AccountInfo{Username: "bad", UID: -1, GID: 1000}); err == nil {
+	if _, err := buildAccountCredential(&config.AccountInfo{Username: "bad", UID: -1, GID: 1000}); err == nil {
 		t.Fatal("expected error when running as root with negative UID")
 	}
-	if _, err := accountCredential(&config.AccountInfo{Username: "bad", UID: 1000, GID: -1}); err == nil {
+	if _, err := buildAccountCredential(&config.AccountInfo{Username: "bad", UID: 1000, GID: -1}); err == nil {
 		t.Fatal("expected error when running as root with negative GID")
 	}
 
-	cred, err := accountCredential(&config.AccountInfo{
+	cred, err := buildAccountCredential(&config.AccountInfo{
 		Username: "alice",
 		UID:      1001,
 		GID:      1001,
@@ -432,5 +430,16 @@ func TestAccountCredentialFailClosedAsRoot(t *testing.T) {
 	}
 	if cred == nil || cred.Uid != 1001 || cred.Gid != 1001 || !reflect.DeepEqual(cred.Groups, []uint32{1001, 27, 44}) {
 		t.Fatalf("unexpected credential: %+v", cred)
+	}
+}
+
+func TestAccountCredentialUsesActualKernelIdentity(t *testing.T) {
+	credential, err := accountCredential(nil)
+	if os.Geteuid() == 0 {
+		if err == nil {
+			t.Fatal("root launch without authenticated account accepted")
+		}
+	} else if err != nil || credential != nil {
+		t.Fatalf("non-root invocation attempted credential transition: credential=%v error=%v", credential, err)
 	}
 }

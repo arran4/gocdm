@@ -1,10 +1,8 @@
 package auth
 
 import (
-	"bufio"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"golang.org/x/term"
@@ -61,17 +59,34 @@ type Authenticator interface {
 	Authenticate(username, password string) (LoginSession, error)
 }
 
-var readPassword = func(fd int) ([]byte, error) {
-	return term.ReadPassword(fd)
-}
+// PasswordReader replaces only hidden terminal input for one invocation.
+type PasswordReader func(int) ([]byte, error)
 
 // PromptCredentials reads username and password from terminal streams.
 func PromptCredentials(in io.Reader, out io.Writer) (string, string, error) {
-	reader := bufio.NewReader(in)
+	return PromptCredentialsWithOptions(in, out)
+}
+
+// PromptCredentialsWithOptions accepts PasswordReader overrides; the last wins.
+// The production reader uses in's descriptor, never process-global stdin.
+func PromptCredentialsWithOptions(in io.Reader, out io.Writer, opts ...any) (string, string, error) {
+	readPassword := PasswordReader(term.ReadPassword)
+	for _, raw := range opts {
+		switch option := raw.(type) {
+		case PasswordReader:
+			if option == nil {
+				return "", "", fmt.Errorf("nil password reader")
+			}
+			readPassword = option
+		default:
+			return "", "", fmt.Errorf("unsupported credential option %T", raw)
+		}
+	}
+
 	if _, err := fmt.Fprint(out, "login: "); err != nil {
 		return "", "", err
 	}
-	usernameRaw, err := reader.ReadString('\n')
+	usernameRaw, err := readPromptLine(in)
 	if err != nil {
 		return "", "", err
 	}
@@ -83,7 +98,11 @@ func PromptCredentials(in io.Reader, out io.Writer) (string, string, error) {
 	if _, err := fmt.Fprint(out, "password: "); err != nil {
 		return "", "", err
 	}
-	passwordBytes, err := readPassword(int(os.Stdin.Fd()))
+	fd := -1
+	if input, ok := in.(interface{ Fd() uintptr }); ok {
+		fd = int(input.Fd())
+	}
+	passwordBytes, err := readPassword(fd)
 	if err != nil {
 		return "", "", err
 	}
@@ -91,4 +110,21 @@ func PromptCredentials(in io.Reader, out io.Writer) (string, string, error) {
 		return "", "", err
 	}
 	return username, string(passwordBytes), nil
+}
+
+// Reading one byte at a time prevents a visible prompt from buffering input
+// belonging to the subsequent hidden prompt on the same terminal descriptor.
+func readPromptLine(input io.Reader) (string, error) {
+	var line strings.Builder
+	var next [1]byte
+	for line.Len() < 4096 {
+		if _, err := io.ReadFull(input, next[:]); err != nil {
+			return "", err
+		}
+		if next[0] == '\n' {
+			return line.String(), nil
+		}
+		line.WriteByte(next[0])
+	}
+	return "", fmt.Errorf("authentication prompt response exceeds 4096 bytes")
 }

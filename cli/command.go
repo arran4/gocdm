@@ -46,13 +46,7 @@ func Select(action SessionAction, configPath, rcfile, mode string, login, tuiLog
 	if action != nil {
 		return action(request)
 	}
-	return runDefaultSession(request)
-}
-
-func runDefaultSession(request Selection) error {
-	var result error
-	RunSession(request, func(code int) { result = &cmd.ErrExitCode{Code: code} })
-	return result
+	return RunSession(request)
 }
 
 // InternalSaveState dispatches the restricted self-exec helper before the CLI.

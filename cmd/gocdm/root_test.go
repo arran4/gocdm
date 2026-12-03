@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/arran4/gocdm/cli"
 	"github.com/arran4/gocdm/cmd"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -179,5 +180,14 @@ func TestRootContextOwnsApplicationOperation(t *testing.T) {
 	}
 	if calls != 1 || !strings.Contains(stdout.String(), "Version: test") {
 		t.Fatalf("calls=%d stdout=%q", calls, stdout.String())
+	}
+}
+
+func TestProcessStreamsCaptureApplicationError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	missing := filepath.Join(t.TempDir(), "missing-config")
+	code := generatedRunWithIO([]string{"-mode=user", "-config", missing, "-dry-run"}, nil, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Error loading config") || !strings.Contains(stderr.String(), missing) {
+		t.Fatalf("status=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

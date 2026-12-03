@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
@@ -32,101 +33,52 @@ func (m mockAuthenticator) Authenticate(username, password string) (auth.LoginSe
 	}
 	return mockLoginSession{}, nil
 }
-func TestValidateTTYNonDryRunRequiresTerminal(t *testing.T) {
-	original := IsTerminal
-	t.Cleanup(func() { IsTerminal = original })
-	IsTerminal = func(fd int) bool { return false }
-	err := validateTTY(false)
-	if err == nil {
-		t.Fatal("expected validateTTY to fail when no TTY is attached")
-	}
-}
-func TestValidateTTYDryRunSkipsTerminalRequirement(t *testing.T) {
-	original := IsTerminal
-	t.Cleanup(func() { IsTerminal = original })
-	IsTerminal = func(fd int) bool { return false }
-	if err := validateTTY(true); err != nil {
-		t.Fatalf("expected dry-run TTY validation to pass, got %v", err)
-	}
-}
-func mockEnvFiles(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "env-mocks")
-	if err != nil {
-		t.Fatal(err)
-	}
-	origPasswdFilePath := PasswdFilePath
-	origPamEnvConfPath := PamEnvConfPath
-	PasswdFilePath = tmpDir + "/passwd"
-	PamEnvConfPath = tmpDir + "/pam_env.conf"
-	if err := os.WriteFile(PasswdFilePath, []byte(currentUsername()+":x:1000:1000:User:/home/user:/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(PamEnvConfPath, []byte(""), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		PasswdFilePath = origPasswdFilePath
-		PamEnvConfPath = origPamEnvConfPath
-		os.RemoveAll(tmpDir)
-	})
-}
-func TestRunDryRunNoSessions(t *testing.T) {
-	mockEnvFiles(t)
-	// Create temp home with no sessions
-	tmpHome, err := os.MkdirTemp("", "test_home")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(tmpHome); err != nil {
-			t.Errorf("cleanup failed: %v", err)
+func TestValidateTTYStreams(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		err := validateTTYStreams(dry, Streams{}, func(int) bool { return false })
+		if (err == nil) != dry {
+			t.Fatalf("dryRun=%v error=%v", dry, err)
 		}
-	})
+	}
+}
+func mockEnvFiles(t *testing.T, scenario *sessionScenario) {
+	t.Helper()
+	directory := t.TempDir()
+	scenario.authentication.passwdFile = directory + "/passwd"
+	scenario.executor.environment.pamEnvFile = directory + "/pam_env.conf"
+	if err := os.WriteFile(scenario.authentication.passwdFile, []byte(currentUsername()+":x:1000:1000:User:/home/user:/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scenario.executor.environment.pamEnvFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	origDiscoverSessionsFn := DiscoverSessionsFn
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
-		d := session.NewDiscoverer()
-		d.ShellsFile = os.DevNull // Empty file so it finds no shell sessions
-		return d.Discover(userHome)
-	}
-	t.Cleanup(func() {
-		DiscoverSessionsFn = origDiscoverSessionsFn
-	})
-
-	t.Setenv("HOME", tmpHome)
-	t.Setenv("XDG_CONFIG_HOME", tmpHome)
-	exited := false
-	code := -1
-	mockExit := func(c int) {
-		exited = true
-		code = c
-	}
-	RunSession(Selection{DryRun: true}, mockExit)
-	// Since there are no sessions, it should exit(1) with "No sessions found."
-	if !exited {
-		t.Error("Expected exit(1) for no sessions, but did not exit")
-	}
-	if code != 1 {
-		t.Errorf("Expected exit code 1 for no sessions, got %d", code)
+func TestRunDryRunNoSessions(t *testing.T) {
+	t.Parallel()
+	selector := newSessionSelector()
+	selector.files.home = func() (string, error) { return "", nil }
+	selector.discover = func(string) ([]session.Session, error) { return nil, nil }
+	err := RunSession(Selection{Mode: ModeSelectUser, DryRun: true},
+		ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
+		SelectionOperation(selector.choose),
+		Streams{Out: io.Discard, Err: io.Discard},
+	)
+	if err == nil || !strings.Contains(err.Error(), "No sessions found") {
+		t.Fatalf("expected empty-discovery failure, got %v", err)
 	}
 }
 
 func TestRunLoginModePromptFailure(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
-	origNewAuthenticator := NewAuthenticator
-	origPromptCredentials := PromptCredentials
-	origTuiPromptCredentials := TuiPromptCredentials
-	defer func() {
-		NewAuthenticator = origNewAuthenticator
-		PromptCredentials = origPromptCredentials
-		TuiPromptCredentials = origTuiPromptCredentials
-	}()
-	NewAuthenticator = func(service string) auth.Authenticator {
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
+
+	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator {
 		return mockAuthenticator{}
 	}
-	PromptCredentials = func(in io.Reader, out io.Writer) (string, string, error) { return "", "", fmt.Errorf("prompt failed") }
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "", "", fmt.Errorf("prompt failed") }
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		return "", "", fmt.Errorf("prompt failed")
 	}
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
@@ -138,15 +90,15 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("binlist=(\"echo test\")\nnamelist=(\"Test\")\nflaglist=(\"C\")"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
+
+	var outputBuffer bytes.Buffer
+	scenario.streams.Err = &outputBuffer
+
 	exited := false
 	code := -1
-	RunSession(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
+
+	out := outputBuffer.Bytes()
 	if !exited || code != 1 {
 		t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 	}
@@ -155,21 +107,15 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	}
 }
 func TestRunLoginModeAuthenticationFailure(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
-	origNewAuthenticator := NewAuthenticator
-	origPromptCredentials := PromptCredentials
-	origTuiPromptCredentials := TuiPromptCredentials
-	defer func() {
-		NewAuthenticator = origNewAuthenticator
-		PromptCredentials = origPromptCredentials
-		TuiPromptCredentials = origTuiPromptCredentials
-	}()
-	NewAuthenticator = func(service string) auth.Authenticator {
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
+
+	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator {
 		return mockAuthenticator{err: fmt.Errorf("pam denied")}
 	}
-	PromptCredentials = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "badpass", nil }
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "badpass", nil }
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		err := authFunc("demo", "badpass")
 		return "demo", "badpass", err
 	}
@@ -182,15 +128,15 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("binlist=(\"echo test\")\nnamelist=(\"Test\")\nflaglist=(\"C\")"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
+
+	var outputBuffer bytes.Buffer
+	scenario.streams.Err = &outputBuffer
+
 	exited := false
 	code := -1
-	RunSession(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
+
+	out := outputBuffer.Bytes()
 	if !exited || code != 1 {
 		t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 	}
@@ -199,64 +145,35 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	}
 }
 func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
-	origGetuid := osGetuid
-	origGeteuid := osGeteuid
-	osGetuid = func() int { return 0 }
-	osGeteuid = func() int { return 0 }
-	t.Cleanup(func() {
-		osGetuid = origGetuid
-		osGeteuid = origGeteuid
-	})
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
+
+	scenario.process.UID = 0
+	scenario.process.EUID = 0
+
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("SSH_TTY", "")
 	t.Setenv("SSH_CONNECTION", "")
 	t.Setenv("SSH_CLIENT", "")
-	origNewAuthenticator := NewAuthenticator
-	origPromptCredentials := PromptCredentials
-	origTuiPromptCredentials := TuiPromptCredentials
-	origIsTerminal := IsTerminal
-	origExecLookPath := ExecLookPath
-	origDropPrivilegesFn := DropPrivilegesFn
-	origExecProgramFn := ExecProgramFn
-	origChdirFn := ChdirFn
-	origSaveStateFn := SaveStateFn
-	origPrepareTTYFn := PrepareTTYFn
-	origRunSupervisedFn := RunSupervisedSessionFn
-	origSaveStateAsUserFn := SaveStateAsUserFn
-	defer func() {
-		NewAuthenticator = origNewAuthenticator
-		PromptCredentials = origPromptCredentials
-		TuiPromptCredentials = origTuiPromptCredentials
-		IsTerminal = origIsTerminal
-		ExecLookPath = origExecLookPath
-		DropPrivilegesFn = origDropPrivilegesFn
-		ExecProgramFn = origExecProgramFn
-		ChdirFn = origChdirFn
-		SaveStateFn = origSaveStateFn
-		PrepareTTYFn = origPrepareTTYFn
-		RunSupervisedSessionFn = origRunSupervisedFn
-		SaveStateAsUserFn = origSaveStateAsUserFn
-	}()
-	ChdirFn = func(dir string) error { return nil }
-	SaveStateFn = func(home, lastSession string, expectedUID int) error { return nil }
-	PrepareTTYFn = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error { return nil }
-	NewAuthenticator = func(service string) auth.Authenticator { return mockAuthenticator{} }
-	PromptCredentials = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "secret", nil }
-	TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+
+	scenario.executor.state.save = func(home, lastSession string, expectedUID int) error { return nil }
+	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
+	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator { return mockAuthenticator{} }
+	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "secret", nil }
+	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 		err := authFunc("demo", "secret")
 		return "demo", "secret", err
 	}
-	IsTerminal = func(fd int) bool { return true }
-	ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+	scenario.process.IsTerminal = func(fd int) bool { return true }
+	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 	var droppedUser string
 	var capturedBinary string
 	var capturedArgs []string
 	var capturedEnv []string
-	RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+	scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 		if spec.Account != nil {
 			droppedUser = spec.Account.Username
 		}
@@ -278,14 +195,10 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte("EDITOR DEFAULT=vim\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	origPasswd := PasswdFilePath
-	origPamEnv := PamEnvConfPath
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
-	defer func() {
-		PasswdFilePath = origPasswd
-		PamEnvConfPath = origPamEnv
-	}()
+
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
+
 	configPath := tmpDir + "/cdmrc"
 	content := `binlist=("echo hi")
 namelist=("Test")
@@ -295,7 +208,7 @@ flaglist=("C")`
 	}
 	exited := false
 	code := -1
-	RunSession(Selection{ConfigPath: configPath, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
+	scenario.run(Selection{ConfigPath: configPath, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 	if !exited || code != 0 {
 		t.Fatalf("expected exit(0) after supervised session ends, got exited=%v code=%d", exited, code)
 	}
@@ -314,7 +227,8 @@ flaglist=("C")`
 	}
 }
 func TestRunWaylandSessionDryRun(t *testing.T) {
-	mockEnvFiles(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
@@ -339,18 +253,13 @@ flaglist=("W")`
 		code = c
 	}
 	// Capture stdout
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
+
+	var outputBuffer bytes.Buffer
+	scenario.streams.Out = &outputBuffer
 	// Should do dry run and return successfully
-	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = oldStdout
-	buf := make([]byte, 1024)
-	n, _ := r.Read(buf)
-	output := string(buf[:n])
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
+
+	output := outputBuffer.String()
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}
@@ -360,21 +269,21 @@ flaglist=("W")`
 	}
 }
 func TestRunConsoleSessionDryRun(t *testing.T) {
-	mockEnvFiles(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	origDiscoverSessionsFn := DiscoverSessionsFn
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		d := session.NewDiscoverer()
 		d.ShellsFile = os.DevNull // Empty file so it finds no shell sessions
 		return d.Discover(userHome)
 	}
 
 	t.Cleanup(func() {
-		DiscoverSessionsFn = origDiscoverSessionsFn
+
 		if err := os.RemoveAll(tmpDir); err != nil {
 			t.Errorf("cleanup failed: %v", err)
 		}
@@ -393,28 +302,28 @@ flaglist=("C")`
 		code = c
 	}
 	// Should do dry run and return successfully
-	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}
 }
 func TestRunXSessionDryRun(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	origDiscoverSessionsFn := DiscoverSessionsFn
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		d := session.NewDiscoverer()
 		d.ShellsFile = os.DevNull // Empty file so it finds no shell sessions
 		return d.Discover(userHome)
 	}
 
 	t.Cleanup(func() {
-		DiscoverSessionsFn = origDiscoverSessionsFn
+
 		if err := os.RemoveAll(tmpDir); err != nil {
 			t.Errorf("cleanup failed: %v", err)
 		}
@@ -433,27 +342,27 @@ flaglist=("X")`
 		code = c
 	}
 	// Should do dry run and return successfully
-	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}
 }
 func TestRunConsoleEmptyCommand(t *testing.T) {
-	mockEnvFiles(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	origDiscoverSessionsFn := DiscoverSessionsFn
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		d := session.NewDiscoverer()
 		d.ShellsFile = os.DevNull // Empty file so it finds no shell sessions
 		return d.Discover(userHome)
 	}
 
 	t.Cleanup(func() {
-		DiscoverSessionsFn = origDiscoverSessionsFn
+
 		if err := os.RemoveAll(tmpDir); err != nil {
 			t.Errorf("cleanup failed: %v", err)
 		}
@@ -472,27 +381,29 @@ flaglist=("C")`
 		exited = true
 		code = c
 	}
-	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if !exited || code != 1 {
 		t.Errorf("Expected exit(1) for empty command, got exited=%v code=%d", exited, code)
 	}
 }
 func TestRunInvalidConfig(t *testing.T) {
-	mockEnvFiles(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
 	exited := false
 	code := -1
 	mockExit := func(c int) {
 		exited = true
 		code = c
 	}
-	RunSession(Selection{ConfigPath: "/nonexistent/path/that/will/fail"}, mockExit)
+	scenario.run(Selection{ConfigPath: "/nonexistent/path/that/will/fail"}, mockExit)
 	if !exited || code != 1 {
 		t.Errorf("Expected exit(1) for invalid config, got exited=%v code=%d", exited, code)
 	}
 }
 func TestRunXSessionLockTTYActive(t *testing.T) {
-	mockEnvFiles(t)
-	mockUnsupported(t)
+	scenario := newSessionScenario(t)
+	mockEnvFiles(t, scenario)
+	mockUnsupported(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
@@ -528,24 +439,18 @@ xtty=keep`
 		code = c
 	}
 	// Capture stdout
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
+
+	var outputBuffer bytes.Buffer
+	scenario.streams.Out = &outputBuffer
 	// Setup an empty temp dir as X11 socket directory so display :0 is considered inactive
 	origX11Dir := x11.X11SocketDir
 	x11.X11SocketDir = t.TempDir()
 	defer func() { x11.X11SocketDir = origX11Dir }()
-
 	// This tests the dry run logic with locktty parsed
 	// Since X11 socket dir is mocked to an empty directory, display :0 is inactive
-	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = oldStdout
-	buf := make([]byte, 1024)
-	n, _ := r.Read(buf)
-	output := string(buf[:n])
+	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
+
+	output := outputBuffer.String()
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}

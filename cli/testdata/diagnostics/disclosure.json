@@ -1,0 +1,12 @@
+[
+  "HOME=/home/alice",
+  "HOME=ordinary-looking-secret",
+  "USER=otp-123456",
+  "PATH=/usr/bin:\u001b[31mhidden-path",
+  "DBUS_SESSION_BUS_ADDRESS=Bearer credential-value",
+  "XDG_SESSION_TYPE=challenge-response",
+  "API_TOKEN=top-secret",
+  "UNTRUSTED\nKEY=another-secret",
+  "broken-entry",
+  "=malformed"
+]

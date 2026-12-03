@@ -591,7 +591,7 @@ func TestCompiledArbitraryConsoleCommandDoesNotSourceShellProfiles(t *testing.T)
 
 func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 	t.Run("getty mode launches discovered zsh with login argv[0] and updates SHELL", func(t *testing.T) {
-		setupGettyContextTestEnv(t)
+		scenario := setupGettyContextTestEnv(t)
 
 		tmpDir := t.TempDir()
 		aliceHome := filepath.Join(tmpDir, "alice")
@@ -607,39 +607,37 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 		if err := os.WriteFile(pamEnvPath, []byte(""), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		PasswdFilePath = passwdPath
-		PamEnvConfPath = pamEnvPath
+		scenario.authentication.passwdFile = passwdPath
+		scenario.executor.environment.pamEnvFile = pamEnvPath
 
 		shellsPath := filepath.Join(tmpDir, "shells")
 		if err := os.WriteFile(shellsPath, []byte("/usr/bin/zsh\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		origShells := ShellsFilePath
-		ShellsFilePath = shellsPath
-		t.Cleanup(func() { ShellsFilePath = origShells })
+		scenario.planner.shellsFile = shellsPath
 
-		DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+		scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 			return []session.Session{{Name: "zsh", Exec: "/usr/bin/zsh", Type: "C", Path: shellsPath, IsShell: true}}, nil
 		}
 		var closed bool
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: &spyLoginSession{username: "alice", closeCalled: &closed}}
 		}
-		TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
 			return "alice", "pw", authFunc("alice", "pw")
 		}
-		ExecLookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
-		SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error { return nil }
+		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
+		scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
 
 		var gotSpec SupervisedSessionSpec
-		RunSupervisedSessionFn = func(spec SupervisedSessionSpec) (int, error) {
+		scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
 			gotSpec = spec
 			return 0, nil
 		}
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("expected exit(0) and PAM close, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -653,13 +651,13 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 	})
 
 	t.Run("user mode launches discovered zsh without login argv[0]", func(t *testing.T) {
-		setupGettyContextTestEnv(t)
+		scenario := setupGettyContextTestEnv(t)
 		uid := os.Getuid()
 		if uid == 0 {
 			uid = 1000
 		}
-		osGetuid = func() int { return uid }
-		osGeteuid = func() int { return uid }
+		scenario.process.UID = uid
+		scenario.process.EUID = uid
 
 		tmpDir := t.TempDir()
 		t.Setenv("HOME", tmpDir)
@@ -667,24 +665,21 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 		if err := os.WriteFile(shellsPath, []byte("/usr/bin/zsh\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		origShells := ShellsFilePath
-		ShellsFilePath = shellsPath
-		t.Cleanup(func() { ShellsFilePath = origShells })
+		scenario.planner.shellsFile = shellsPath
 
-		DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
+		scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 			return []session.Session{{Name: "zsh", Exec: "/usr/bin/zsh", Type: "C", Path: shellsPath, IsShell: true}}, nil
 		}
-		ExecLookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
+		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
 
 		var gotBinary string
 		var gotArgs []string
-		ExecProgramFn = func(binary string, args []string, env []string) error {
+		scenario.executor.programs.exec = func(binary string, args []string, env []string) error {
 			gotBinary = binary
 			gotArgs = args
 			return nil
 		}
-
-		RunSession(Selection{Mode: ModeSelectUser}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
+		scenario.run(Selection{Mode: ModeSelectUser}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
 		if gotBinary != "/usr/bin/zsh" || !reflect.DeepEqual(gotArgs, []string{"/usr/bin/zsh"}) {
 			t.Fatalf("expected non-login zsh invocation in user mode, got binary=%q args=%v", gotBinary, gotArgs)
 		}

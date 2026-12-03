@@ -1,79 +1,24 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/user"
-	"path/filepath"
-	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/arran4/gocdm/auth"
+	"github.com/arran4/gocdm/cmd"
 	"github.com/arran4/gocdm/config"
-	"github.com/arran4/gocdm/dialog"
 	"github.com/arran4/gocdm/session"
-	"github.com/arran4/gocdm/x11"
-	"golang.org/x/term"
 )
 
 var Version = "dev"
-var IsTerminal = term.IsTerminal
-var NewAuthenticator = func(service string) auth.Authenticator { return auth.NewPAMAuthenticator(service) }
-var PromptCredentials = auth.PromptCredentials
-var TuiPromptCredentials = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-	return dialog.ShowLogin(title, theme, version, authFunc)
-}
-var ExecLookPath = exec.LookPath
-var DropPrivilegesFn = DropPrivileges
-var ExecProgramFn = ExecProgram
-var LaunchXSessionFn = x11.LaunchXSession
-var LaunchSupervisedXSessionFn = x11.LaunchXSessionWithOptions
-var DiscoverSessionsFn = session.DiscoverSessions
-var LookupAccountFn = config.LookupAccount
-var ChdirFn = os.Chdir
-var SaveStateFn = config.SafeSaveStateAt
-var SaveStateAsUserFn = saveStateAsUser
-var PrepareTTYFn = prepareTTYForAccount
-var RunSupervisedSessionFn = runSupervisedSession
-var NoticesStdout io.Writer = os.Stdout
-var NoticesStderr io.Writer = os.Stderr
-var osStat = os.Stat
-var osReadlink = os.Readlink
-
-var SupportsLoginModeFn = supportsLoginMode
-var SupportsXSessionsFn = supportsXSessions
-var PlatformSupportTierFn = platformSupportTier
-
-var PasswdFilePath = "/etc/passwd"
-var PamEnvConfPath = "/etc/security/pam_env.conf"
-
-var debugEnvAllowlist = map[string]bool{
-	"DBUS_SESSION_BUS_ADDRESS": true,
-	"DESKTOP_SESSION":          true,
-	"HOME":                     true,
-	"LANG":                     true,
-	"LOGNAME":                  true,
-	"PATH":                     true,
-	"PWD":                      true,
-	"SHELL":                    true,
-	"TERM":                     true,
-	"USER":                     true,
-	"XDG_CURRENT_DESKTOP":      true,
-	"XDG_RUNTIME_DIR":          true,
-	"XDG_SEAT":                 true,
-	"XDG_SESSION_CLASS":        true,
-	"XDG_SESSION_DESKTOP":      true,
-	"XDG_SESSION_ID":           true,
-	"XDG_SESSION_TYPE":         true,
-	"XDG_VTNR":                 true,
-}
 
 func runInternalSaveState(exit func(int)) {
-	if osGeteuid() == 0 {
+	if os.Geteuid() == 0 {
 		fmt.Fprintln(os.Stderr, "refusing internal state write as root")
 		exit(1)
 		return
@@ -87,7 +32,7 @@ func runInternalSaveState(exit func(int)) {
 		exit(1)
 		return
 	}
-	if err := SaveStateFn(home, sessionName, uid); err != nil {
+	if err := config.SafeSaveStateAt(home, sessionName, uid); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to save state: %v\n", err)
 		exit(1)
 		return
@@ -107,556 +52,152 @@ type Selection struct {
 	DebugEnv     bool
 }
 
-// RunSession selects and launches a session. Parsing belongs to the generated CLI.
-func RunSession(request Selection, exit func(int)) {
-	configPath := request.ConfigPath
-	modeSel := request.Mode
-	if modeSel == "" {
-		modeSel = ModeAuto
+// RunSession selects and launches a session. Parsing and process exit belong to
+// the generated executable. The authenticated transaction outlives all child work.
+// Options are Streams, ProcessContext and the named operation types in operations.go.
+// Later options of the same type win. Operations acquire their own narrow resources.
+func RunSession(request Selection, opts ...any) (result error) {
+	streams := (Streams{}).defaults()
+	process := defaultProcessContext()
+	configure := ConfigurationOperation(loadInvocationConfig)
+	authenticate := AuthenticationOperation(authenticateAccount)
+	selectSession := SelectionOperation(chooseSession)
+	planSession := PlanningOperation(planSessionLaunch)
+	execute := ExecutionOperation(launchSelectedSession)
+	for _, raw := range opts {
+		switch option := raw.(type) {
+		case Streams:
+			streams = option.defaults()
+		case ProcessContext:
+			process = option
+		case ConfigurationOperation:
+			if option == nil {
+				return fmt.Errorf("nil ConfigurationOperation option")
+			}
+			configure = option
+		case AuthenticationOperation:
+			if option == nil {
+				return fmt.Errorf("nil AuthenticationOperation option")
+			}
+			authenticate = option
+		case SelectionOperation:
+			if option == nil {
+				return fmt.Errorf("nil SelectionOperation option")
+			}
+			selectSession = option
+		case PlanningOperation:
+			if option == nil {
+				return fmt.Errorf("nil PlanningOperation option")
+			}
+			planSession = option
+		case ExecutionOperation:
+			if option == nil {
+				return fmt.Errorf("nil ExecutionOperation option")
+			}
+			execute = option
+		default:
+			return fmt.Errorf("unsupported session option %T", raw)
+		}
+	}
+
+	if request.Mode == "" {
+		request.Mode = ModeAuto
 	}
 	if request.PAMService == "" {
 		request.PAMService = "login"
 	}
-	opMode, _, err := ResolveOperatingMode(modeSel, defaultProcessContext(), request.DryRun)
+	mode, _, err := ResolveOperatingMode(request.Mode, process, request.DryRun)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		exit(1)
-		return
+		return err
 	}
-	isLoginMode := opMode == ModeGettyLogin
-
-	var cfg *config.Config
-	if isLoginMode {
-		cfg, err = config.LoadSystemConfig(configPath)
-	} else {
-		cfg, err = config.LoadConfig(configPath)
-	}
+	cfg, err := configure(request, mode)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
-		exit(1)
-		return
+		return fmt.Errorf("Error loading config: %w", err)
 	}
-
-	if err := validateTTY(request.DryRun); err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		exit(1)
-		return
+	if err := validateTTYStreams(request.DryRun, streams, process.IsTerminal); err != nil {
+		return err
 	}
-
-	var (
-		acct         *config.AccountInfo
-		loginSession auth.LoginSession
-		state        = &config.State{}
-		userHome     string
-	)
-
-	if isLoginMode {
-		authenticator := NewAuthenticator(request.PAMService)
-		var promptedUser, password string
-
-		authWrapper := func(user, pass string) error {
-			ls, authErr := authenticator.Authenticate(user, pass)
-			if authErr == nil {
-				loginSession = ls
-			}
-			return authErr
-		}
-
-		if !request.ConsoleLogin {
-			var tuiErr error
-			promptedUser, password, tuiErr = TuiPromptCredentials("Console Display Manager - Login", cfg.DialogRC, Version, authWrapper)
-			_ = password
-			if tuiErr != nil {
-				fmt.Fprintf(os.Stderr, "Authentication prompt failed or cancelled: %v\n", tuiErr)
-				closeLoginSession(loginSession)
-				exit(1)
-				return
-			}
-		} else {
-			for {
-				promptedUser, password, err = PromptCredentials(os.Stdin, os.Stdout)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "Authentication prompt failed: %v\n", err)
-					exit(1)
-					return
-				}
-				if err := authWrapper(promptedUser, password); err == nil {
-					break
-				} else {
-					fmt.Fprintf(os.Stderr, "Authentication failed: %v\n", err)
-				}
-			}
-		}
-
-		if loginSession != nil && loginSession.Username() != "" {
-			promptedUser = loginSession.Username()
-		}
-
-		acct, err = LookupAccountFn(promptedUser, PasswdFilePath)
+	var account *config.AccountInfo
+	var transaction auth.LoginSession
+	if mode == ModeGettyLogin {
+		account, transaction, err = authenticate(request, cfg, streams)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to resolve authenticated account %q: %v\n", promptedUser, err)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
+			return err
 		}
-
-		userHome = acct.HomeDir
-		privileged := osGeteuid() == 0 && acct.UID != 0
-		cfg, err = config.LoadConfigForUser(configPath, acct.HomeDir, acct.UID, privileged)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		if config.ValidateHomeDir(acct.HomeDir) == nil {
-			loadedState, stateErr := config.LoadStateForUser(acct.HomeDir, acct.UID)
-			if stateErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to load saved session state: %v\n", stateErr)
-			} else {
-				state = loadedState
+		defer func() {
+			if transaction != nil {
+				result = joinSessionCleanup(result, "close PAM transaction", transaction.CloseSession())
 			}
-		}
-	} else {
-		userHome, _ = os.UserHomeDir()
-		if userHome != "" {
-			if loadedState, stateErr := config.LoadStateAt(userHome); stateErr == nil {
-				state = loadedState
-			}
-		}
+		}()
 	}
-
-	discoverHome := userHome
-	if isLoginMode && config.ValidateHomeDir(discoverHome) != nil {
-		discoverHome = ""
-	}
-	sessions, err := resolveSessions(cfg, discoverHome)
+	chosen, err := selectSession(request, mode, cfg, account, streams)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		closeLoginSession(loginSession)
-		exit(1)
-		return
+		return err
 	}
-
-	var selectedIdx int
-	// Show menu if more than 1 session OR forceMenu is true
-	if len(sessions) == 1 && !request.ForceMenu {
-		selectedIdx = 0
-	} else {
-		optionNames := make([]string, len(sessions))
-		details := make([]string, len(sessions))
-		defaultIdx := 0
-		for i, s := range sessions {
-			optionNames[i] = s.Name
-			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", s.Name, s.Exec, s.Type, s.Path)
-			if s.Name == state.LastSession {
-				defaultIdx = i
-			}
-		}
-
-		idx, err := dialog.ShowMenu("Console Display Manager", optionNames, details, cfg.CountFrom, defaultIdx, cfg.DialogRC, Version)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Selection cancelled or error: %v\n", err)
-			closeLoginSession(loginSession)
-			exit(2)
-			return
-		}
-		selectedIdx = idx
+	plan, err := planSession(request, mode, chosen, streams)
+	if err != nil {
+		return err
 	}
-
-	if selectedIdx < 0 || selectedIdx >= len(sessions) {
-		fmt.Fprintf(os.Stderr, "Invalid selection index: %d\n", selectedIdx)
-		closeLoginSession(loginSession)
-		exit(1)
-		return
+	if request.DryRun {
+		return describeSessionLaunch(streams.Out, plan)
 	}
-
-	selectedSession := sessions[selectedIdx]
-	desktopSession, currentDesktop := ResolveDesktopMetadata(selectedSession)
-
-	prepareGettySession := func(stype, sessionVT string) ([]string, string, TTYCleanup, bool) {
-		if sessionVT == "" {
-			sessionVT = detectCurrentVT()
-		}
-		if loginSession != nil {
-			setPAMSessionMetadata(loginSession, stype, desktopSession, currentDesktop, sessionVT)
-			if err := loginSession.OpenSession(); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: PAM open session failed: %v\n", err)
-				closeLoginSession(loginSession)
-				exit(1)
-				return nil, "", noopTTYCleanup, false
-			}
-			auth.FlushNotices(loginSession.DrainNotices(), NoticesStdout, NoticesStderr)
-		}
-
-		sessionCwd, cwdErr := resolveSessionCwd(acct.HomeDir)
-		if cwdErr != nil {
-			fmt.Fprintf(os.Stderr, "Failed to set working directory: %v\n", cwdErr)
-			closeLoginSession(loginSession)
-			exit(1)
-			return nil, "", noopTTYCleanup, false
-		}
-
-		var pamEnv []string
-		if loginSession != nil {
-			pamEnv = loginSession.Env()
-		}
-		env, envErr := config.BuildGettySessionEnv(config.GettyEnvOptions{
-			LauncherEnv:    os.Environ(),
-			Account:        acct,
-			PamEnvFile:     PamEnvConfPath,
-			PamSessionEnv:  pamEnv,
-			SessionType:    stype,
-			SessionName:    selectedSession.Name,
-			DesktopSession: desktopSession,
-			CurrentDesktop: currentDesktop,
-			WorkingDir:     sessionCwd,
-			SpawnPID:       os.Getpid(),
-		})
-		if envErr != nil {
-			fmt.Fprintf(os.Stderr, "Error: failed to build secure session environment: %v\n", envErr)
-			closeLoginSession(loginSession)
-			exit(1)
-			return nil, "", noopTTYCleanup, false
-		}
-
-		ttyCleanup, _, ttyErr := PrepareTTYFn(acct)
-		if ttyErr != nil {
-			fmt.Fprintf(os.Stderr, "Failed to prepare TTY for user: %v\n", ttyErr)
-			closeLoginSession(loginSession)
-			exit(1)
-			return nil, "", noopTTYCleanup, false
-		}
-		if ttyCleanup == nil {
-			ttyCleanup = noopTTYCleanup
-		}
-
-		if err := SaveStateAsUserFn(acct, selectedSession.Name); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Failed to save state: %v\n", err)
-		}
-
-		if request.DebugEnv {
-			fmt.Print(formatDebugEnv(env))
-		}
-		return env, sessionCwd, ttyCleanup, true
-	}
-
-	prepareUserSession := func(stype string) []string {
-		env := config.BuildUserSessionEnv(config.UserEnvOptions{
-			BaseEnv:        os.Environ(),
-			SessionType:    stype,
-			SessionName:    selectedSession.Name,
-			DesktopSession: desktopSession,
-			CurrentDesktop: currentDesktop,
-			SpawnPID:       os.Getpid(),
-		})
-		if userHome != "" {
-			if err := SaveStateFn(userHome, selectedSession.Name, osGeteuid()); err != nil {
-				fmt.Fprintf(os.Stderr, "Warning: Failed to save state: %v\n", err)
-			}
-		}
-		if request.DebugEnv {
-			fmt.Print(formatDebugEnv(env))
-		}
-		return env
-	}
-
-	launchSupervisedProgram := func(binary string, cmdArgs, env []string, sessionCwd string, ttyCleanup TTYCleanup) {
-		code, runErr := RunSupervisedSessionFn(SupervisedSessionSpec{
-			Binary:  binary,
-			Args:    cmdArgs,
-			Env:     env,
-			Dir:     sessionCwd,
-			Account: acct,
-			Stdin:   os.Stdin,
-			Stdout:  os.Stdout,
-			Stderr:  os.Stderr,
-		})
-		if ttyErr := ttyCleanup(); ttyErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to restore TTY ownership: %v\n", ttyErr)
-		}
-		closeLoginSession(loginSession)
-		if runErr != nil {
-			fmt.Fprintf(os.Stderr, "Failed to run session: %v\n", runErr)
-			exit(1)
-			return
-		}
-		exit(code)
-	}
-
-	flagVal := normalizeSessionType(selectedSession.Type)
-
-	switch flagVal {
-	case "W":
-		parts, parseErr := ParseGraphicalExec(selectedSession.Exec)
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "Invalid Wayland session command: %v\n", parseErr)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-		bin := parts[0]
-		cmdArgs := parts[1:]
-
-		if request.DryRun {
-			fmt.Printf("Dry run: would execute Wayland program: %s %v\n", bin, cmdArgs)
-			closeLoginSession(loginSession)
-			return
-		}
-
-		binary, err := ExecLookPath(bin)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Command not found: %s\n", bin)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		if isLoginMode {
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("W", detectCurrentVT())
-			if !ok {
-				return
-			}
-			launchSupervisedProgram(binary, append([]string{bin}, cmdArgs...), env, sessionCwd, ttyCleanup)
-			return
-		}
-
-		env := prepareUserSession("W")
-		if err := ExecProgramFn(binary, append([]string{bin}, cmdArgs...), env); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to exec: %v\n", err)
-			exit(1)
-			return
-		}
-
-	case "C":
-		parts, err := config.SplitCommand(selectedSession.Exec)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid command: %v\n", err)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-		if len(parts) == 0 {
-			fmt.Fprintln(os.Stderr, "Empty command")
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		if request.DryRun {
-			fmt.Printf("Dry run: would execute console program: %s %v\n", parts[0], parts[1:])
-			if isLoginMode && len(parts) == 1 && (selectedSession.IsShell || session.IsRegisteredShell(parts[0], parts[0], ShellsFilePath)) {
-				fmt.Printf("Dry run: login shell argv[0]=%s\n", "-"+filepath.Base(parts[0]))
-			}
-			closeLoginSession(loginSession)
-			return
-		}
-
-		plan, err := BuildConsoleLaunchPlan(selectedSession, opMode, ExecLookPath, ShellsFilePath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%v\n", err)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		if isLoginMode {
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("C", detectCurrentVT())
-			if !ok {
-				return
-			}
-			if plan.ShellEnv != "" {
-				env = config.SetEnvValue(env, "SHELL", plan.ShellEnv)
-			}
-			launchSupervisedProgram(plan.Binary, plan.Args, env, sessionCwd, ttyCleanup)
-			return
-		}
-
-		env := prepareUserSession("C")
-		if err := ExecProgramFn(plan.Binary, plan.Args, env); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to exec: %v\n", err)
-			exit(1)
-			return
-		}
-
-	case "X":
-		if !SupportsXSessionsFn() {
-			fmt.Fprintf(os.Stderr, "X session launch is not supported on %s (support tier: %s)\n", runtime.GOOS, PlatformSupportTierFn())
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		// If X is already running and locktty=yes, activate it.
-		if cfg.LockTTY && x11.IsDisplayActive(cfg.Display) {
-			vt, err := x11.GetVT(cfg.XTTY, cfg.Display)
-			if err != nil {
-				if request.DryRun {
-					fmt.Fprintf(os.Stderr, "Dry run warning: Failed to get VT for locktty: %v. Assuming VT7.\n", err)
-					vt = "7"
-				} else {
-					fmt.Fprintf(os.Stderr, "Failed to get VT for locktty: %v\n", err)
-					closeLoginSession(loginSession)
-					exit(1)
-					return
-				}
-			}
-
-			if request.DryRun {
-				fmt.Printf("Dry run: would switch to existing X session on display :%d VT%s\n", cfg.Display, vt)
-				closeLoginSession(loginSession)
-				return
-			}
-
-			if err := x11.SwitchVT(vt); err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to switch VT: %v\n", err)
-				closeLoginSession(loginSession)
-				exit(1)
-				return
-			}
-
-			closeLoginSession(loginSession)
-			exit(0)
-			return
-		}
-
-		// Find free display
-		display, err := x11.FindFreeDisplay()
-		if err != nil {
-			if request.DryRun {
-				fmt.Fprintf(os.Stderr, "Dry run warning: Failed to find free display (likely no X running or tools missing): %v. Assuming :0.\n", err)
-				display = 0
-			} else {
-				fmt.Fprintf(os.Stderr, "Failed to find free display: %v\n", err)
-				closeLoginSession(loginSession)
-				exit(1)
-				return
-			}
-		}
-
-		vt, err := x11.GetVT(cfg.XTTY, display)
-		if err != nil {
-			if request.DryRun {
-				fmt.Fprintf(os.Stderr, "Dry run warning: Failed to get VT: %v. Assuming VT7.\n", err)
-				vt = "7"
-			} else {
-				fmt.Fprintf(os.Stderr, "Failed to get VT: %v\n", err)
-				closeLoginSession(loginSession)
-				exit(1)
-				return
-			}
-		}
-
-		parts, parseErr := ParseGraphicalExec(selectedSession.Exec)
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "Invalid X session command: %v\n", parseErr)
-			closeLoginSession(loginSession)
-			exit(1)
-			return
-		}
-
-		if request.DryRun {
-			fmt.Printf("Dry run: would launch X session: %v on display :%d VT%s\n", parts, display, vt)
-			fmt.Printf("X server args: %v\n", cfg.ServerArgs)
-			closeLoginSession(loginSession)
-			return
-		}
-
-		if isLoginMode {
-			currentVT := detectCurrentVT()
-			env, sessionCwd, ttyCleanup, ok := prepareGettySession("X", vt)
-			if !ok {
-				return
-			}
-			useConsoleKit := ResolveUseConsoleKit(cfg, env)
-			uid := acct.UID
-			gid := acct.GID
-			err = LaunchSupervisedXSessionFn(x11.LaunchOptions{
-				Bin:        parts,
-				Display:    display,
-				VT:         vt,
-				CurrentVT:  currentVT,
-				ConsoleKit: useConsoleKit,
-				CKTimeout:  cfg.CKTimeout,
-				AltStartX:  cfg.AltStartX,
-				StartXLog:  cfg.StartXLog,
-				ServerArgs: cfg.ServerArgs,
-				Env:        env,
-				Dir:        sessionCwd,
-				UID:        &uid,
-				GID:        &gid,
-				Groups:     acct.Groups,
-			})
-			if ttyErr := ttyCleanup(); ttyErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to restore TTY ownership: %v\n", ttyErr)
-			}
-			closeLoginSession(loginSession)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to launch X session: %v\n", err)
-				exit(1)
-				return
-			}
-			exit(0)
-			return
-		}
-
-		env := prepareUserSession("X")
-		useConsoleKit := ResolveUseConsoleKit(cfg, env)
-		err = LaunchXSessionFn(parts, display, vt, useConsoleKit, cfg.CKTimeout, cfg.AltStartX, cfg.StartXLog, cfg.ServerArgs, env)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to launch X session: %v\n", err)
-			exit(1)
-			return
-		}
-
-	default:
-		fmt.Fprintf(os.Stderr, "Unknown session type: %s\n", selectedSession.Type)
-		closeLoginSession(loginSession)
-		exit(1)
-		return
-	}
+	return execute(request, mode, chosen, plan, account, transaction, streams)
 }
 
-func setPAMSessionMetadata(loginSession auth.LoginSession, stype, desktopSession, currentDesktop, vt string) {
+// joinSessionCleanup keeps a child exit status while making cleanup failures
+// visible to the generated renderer, including after a successful child exit.
+func joinSessionCleanup(result error, operation string, cleanup error) error {
+	if cleanup == nil {
+		return result
+	}
+	cleanup = fmt.Errorf("%s: %w", operation, cleanup)
+	var exit *cmd.ErrExitCode
+	if errors.As(result, &exit) {
+		code := exit.Code
+		if code == 0 {
+			code = 1
+		}
+		return &cmd.ErrExitCode{Code: code, Err: errors.Join(exit.Err, cleanup)}
+	}
+	return errors.Join(result, cleanup)
+}
+
+func setPAMSessionMetadata(loginSession auth.LoginSession, stype, desktopSession, currentDesktop, vt string) error {
 	if loginSession == nil {
-		return
+		return nil
 	}
-	var sessionType string
-	switch stype {
-	case "W":
-		sessionType = "wayland"
-	case "X":
-		sessionType = "x11"
-	case "C":
-		sessionType = "tty"
+	sessionType := map[string]string{"W": "wayland", "X": "x11", "C": "tty"}[stype]
+	if sessionType == "" {
+		return fmt.Errorf("unknown session type %q", stype)
 	}
-	setOpt := func(k, v string) {
-		if v == "" {
-			return
-		}
-		if err := loginSession.SetEnv(k, v); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to set PAM variable %s: %v\n", k, err)
-		}
-	}
-	setOpt("XDG_SESSION_TYPE", sessionType)
-	setOpt("XDG_SESSION_CLASS", "user")
+	values := [][2]string{{"XDG_SESSION_TYPE", sessionType}, {"XDG_SESSION_CLASS", "user"}}
 	if stype == "W" || stype == "X" {
-		setOpt("XDG_SESSION_DESKTOP", desktopSession)
-		setOpt("XDG_CURRENT_DESKTOP", currentDesktop)
+		values = append(values, [2]string{"XDG_SESSION_DESKTOP", desktopSession}, [2]string{"XDG_CURRENT_DESKTOP", currentDesktop})
 	}
 	if vt != "" {
-		setOpt("XDG_VTNR", vt)
-		setOpt("XDG_SEAT", "seat0")
+		values = append(values, [2]string{"XDG_VTNR", vt}, [2]string{"XDG_SEAT", "seat0"})
 	}
+	for _, value := range values {
+		if value[1] == "" {
+			continue
+		}
+		if err := loginSession.SetEnv(value[0], value[1]); err != nil {
+			return fmt.Errorf("set PAM variable %s: %w", value[0], err)
+		}
+	}
+	return nil
 }
 
-func resolveSessionCwd(homeDir string) (string, error) {
-	return resolveAndChdir(homeDir, func(dir string) error {
+func resolveSessionCwd(homeDir string, notices io.Writer) (string, error) {
+	return resolveSessionCwdWithStat(homeDir, os.Stat, notices)
+}
+
+func resolveSessionCwdWithStat(homeDir string, stat func(string) (os.FileInfo, error), notices io.Writer) (string, error) {
+	return resolveSessionDirectory(homeDir, func(dir string) error {
 		if dir == "/" {
 			return nil
 		}
-		info, err := osStat(dir)
+		info, err := stat(dir)
 		if err != nil {
 			return err
 		}
@@ -664,12 +205,12 @@ func resolveSessionCwd(homeDir string) (string, error) {
 			return fmt.Errorf("%q is not a directory", dir)
 		}
 		return nil
-	})
+	}, notices)
 }
 
-func resolveSessions(cfg *config.Config, homeDir string) ([]session.Session, error) {
+func resolveSessions(cfg *config.Config, homeDir string, discover func(string) ([]session.Session, error)) ([]session.Session, error) {
 	if len(cfg.BinList) == 0 {
-		sessions, err := DiscoverSessionsFn(homeDir)
+		sessions, err := discover(homeDir)
 		if err != nil {
 			return nil, fmt.Errorf("Error discovering sessions: %w", err)
 		}
@@ -713,58 +254,33 @@ func normalizeSessionType(raw string) string {
 	return flagVal
 }
 
-func closeLoginSession(loginSession auth.LoginSession) {
-	if loginSession == nil {
-		return
-	}
-	if err := loginSession.CloseSession(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to close PAM session: %v\n", err)
-	}
-}
-
-func resolveAndChdir(homeDir string, chdir func(string) error) (string, error) {
+func resolveSessionDirectory(homeDir string, chdir func(string) error, notices io.Writer) (string, error) {
 	if err := config.ValidateHomeDir(homeDir); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: invalid home directory %q (%v); falling back to /\n", homeDir, err)
+		if _, warnErr := fmt.Fprintf(notices, "Warning: invalid home directory %q (%v); falling back to /\n", homeDir, err); warnErr != nil {
+			return "", warnErr
+		}
 		if rootErr := chdir("/"); rootErr != nil {
-			return "", fmt.Errorf("fallback chdir /: %w", rootErr)
+			return "", fmt.Errorf("fallback working directory /: %w", rootErr)
 		}
 		return "/", nil
 	}
 	if err := chdir(homeDir); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: cannot change directory to %q (%v); falling back to /\n", homeDir, err)
+		if _, warnErr := fmt.Fprintf(notices, "Warning: cannot change directory to %q (%v); falling back to /\n", homeDir, err); warnErr != nil {
+			return "", warnErr
+		}
 		if rootErr := chdir("/"); rootErr != nil {
-			return "", fmt.Errorf("fallback chdir /: %w", rootErr)
+			return "", fmt.Errorf("fallback working directory /: %w", rootErr)
 		}
 		return "/", nil
 	}
 	return homeDir, nil
 }
 
-func formatDebugEnv(env []string) string {
-	sorted := append([]string(nil), env...)
-	sort.Strings(sorted)
-	var b strings.Builder
-	b.WriteString("--- DEBUG ENV ---\n")
-	for _, e := range sorted {
-		parts := strings.SplitN(e, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		if debugEnvAllowlist[parts[0]] {
-			_, _ = fmt.Fprintf(&b, "%s\n", e)
-		} else {
-			_, _ = fmt.Fprintf(&b, "%s=[REDACTED]\n", parts[0])
-		}
-	}
-	b.WriteString("-----------------\n")
-	return b.String()
-}
-
 // isSecureTTYPath validates that the provided string is a valid virtual terminal path.
 // It must reside securely in /dev/ (no subdirectories), start with "/dev/tty",
 // be followed by a valid number, and actually be a character device on the filesystem.
 func isSecureTTYPath(path string) bool {
-	return isSecureTTYPathWithStat(path, osStat)
+	return isSecureTTYPathWithStat(path, os.Stat)
 }
 
 func currentUsername() string {
@@ -777,11 +293,17 @@ func currentUsername() string {
 	return ""
 }
 
-func validateTTY(dryRun bool) error {
+func validateTTYStreams(dryRun bool, streams Streams, isTerminal func(int) bool) error {
 	if dryRun {
 		return nil
 	}
-	if !IsTerminal(int(os.Stdin.Fd())) || !IsTerminal(int(os.Stdout.Fd())) {
+	fd := func(stream any) int {
+		if file, ok := stream.(interface{ Fd() uintptr }); ok {
+			return int(file.Fd())
+		}
+		return -1
+	}
+	if isTerminal == nil || !isTerminal(fd(streams.In)) || !isTerminal(fd(streams.Out)) {
 		return fmt.Errorf("gocdm must be launched from an interactive TTY")
 	}
 	return nil

@@ -20,23 +20,16 @@ type TTYCleanup func() error
 
 func noopTTYCleanup() error { return nil }
 
-func detectCurrentVT() string {
-	for _, fd := range []string{"0", "1"} {
-		if ttyPath, err := osReadlink("/proc/self/fd/" + fd); err == nil && isSecureTTYPath(ttyPath) {
-			return strings.TrimPrefix(ttyPath, "/dev/tty")
-		}
-	}
-	return ""
-}
+func detectCurrentVT() string { return currentVTFromContext(defaultProcessContext()) }
 
 func prepareTTYForAccount(acct *config.AccountInfo) (TTYCleanup, string, error) {
-	ttyPath, err := osReadlink("/proc/self/fd/0")
+	ttyPath, err := os.Readlink("/proc/self/fd/0")
 	if err != nil || !isSecureTTYPath(ttyPath) {
 		return noopTTYCleanup, detectCurrentVT(), nil
 	}
 
 	vt := strings.TrimPrefix(ttyPath, "/dev/tty")
-	if kernelGeteuid() != 0 || acct == nil {
+	if os.Geteuid() != 0 || acct == nil {
 		return noopTTYCleanup, vt, nil
 	}
 

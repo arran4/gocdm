@@ -8,9 +8,6 @@ import (
 	"github.com/arran4/gocdm/session"
 )
 
-// ShellsFilePath is the login shells registry consulted for manual console entries.
-var ShellsFilePath = session.ShellsFile
-
 // ConsoleLaunchPlan describes how a console ("C") session should be executed.
 type ConsoleLaunchPlan struct {
 	Binary       string

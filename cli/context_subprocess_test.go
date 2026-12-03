@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,12 +103,12 @@ func TestCompiledChildSessionContextAndState(t *testing.T) {
 
 	runProbe := func(pamSessionEnv []string) childContextProbeResult {
 		t.Helper()
-		sessionCwd, err := resolveAndChdir(acct.HomeDir, func(dir string) error {
+		sessionCwd, err := resolveSessionDirectory(acct.HomeDir, func(dir string) error {
 			_, statErr := os.Stat(dir)
 			return statErr
-		})
+		}, io.Discard)
 		if err != nil {
-			t.Fatalf("resolveAndChdir failed: %v", err)
+			t.Fatalf("resolveSessionDirectory failed: %v", err)
 		}
 
 		env, err := config.BuildGettySessionEnv(config.GettyEnvOptions{

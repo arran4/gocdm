@@ -1,0 +1,318 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+
+	"github.com/arran4/gocdm/auth"
+	"github.com/arran4/gocdm/cmd"
+	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/session"
+	"github.com/arran4/gocdm/x11"
+)
+
+type LaunchPlan struct {
+	Kind       string
+	Binary     string
+	Args       []string
+	ShellEnv   string
+	LoginArg0  string
+	Display    int
+	VT         string
+	ExistingX  bool
+	ServerArgs []string
+}
+
+type xDisplayPlanner interface {
+	IsDisplayActive(int) bool
+	FindFreeDisplay() (int, error)
+	GetVT(string, int) (string, error)
+}
+
+type systemXDisplays struct{}
+
+func (systemXDisplays) IsDisplayActive(display int) bool              { return x11.IsDisplayActive(display) }
+func (systemXDisplays) FindFreeDisplay() (int, error)                 { return x11.FindFreeDisplay() }
+func (systemXDisplays) GetVT(tty string, display int) (string, error) { return x11.GetVT(tty, display) }
+
+type launchPlanner struct {
+	lookPath          func(string) (string, error)
+	shellsFile        string
+	displays          xDisplayPlanner
+	supportsX         bool
+	goos, supportTier string
+}
+
+func newLaunchPlanner() launchPlanner {
+	return launchPlanner{lookPath: exec.LookPath, shellsFile: session.ShellsFile, displays: systemXDisplays{}, supportsX: supportsXSessions(), goos: runtime.GOOS, supportTier: platformSupportTier()}
+}
+
+func planSessionLaunch(request Selection, mode OperatingMode, chosen SessionChoice, streams Streams) (LaunchPlan, error) {
+	return newLaunchPlanner().plan(request, mode, chosen, streams)
+}
+
+func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen SessionChoice, streams Streams) (LaunchPlan, error) {
+	selected, cfg := chosen.Session, chosen.Config
+	plan := LaunchPlan{Kind: normalizeSessionType(selected.Type)}
+	switch plan.Kind {
+	case "C":
+		parts, err := config.SplitCommand(selected.Exec)
+		if err != nil {
+			return plan, fmt.Errorf("Invalid command: %w", err)
+		}
+		if len(parts) == 0 {
+			return plan, fmt.Errorf("Empty command")
+		}
+		plan.Binary, plan.Args = parts[0], parts
+		if request.DryRun {
+			if mode == ModeGettyLogin && len(parts) == 1 && (selected.IsShell || session.IsRegisteredShell(parts[0], parts[0], planner.shellsFile)) {
+				plan.LoginArg0 = "-" + filepath.Base(parts[0])
+			}
+			return plan, nil
+		}
+		console, err := BuildConsoleLaunchPlan(selected, mode, planner.lookPath, planner.shellsFile)
+		if err != nil {
+			return plan, err
+		}
+		plan.Binary, plan.Args, plan.ShellEnv = console.Binary, console.Args, console.ShellEnv
+	case "W":
+		parts, err := ParseGraphicalExec(selected.Exec)
+		if err != nil {
+			return plan, fmt.Errorf("Invalid Wayland session command: %w", err)
+		}
+		plan.Binary, plan.Args = parts[0], parts
+		if !request.DryRun {
+			plan.Binary, err = planner.lookPath(parts[0])
+			if err != nil {
+				return plan, fmt.Errorf("Command not found: %s: %w", parts[0], err)
+			}
+		}
+	case "X":
+		plan.ServerArgs = cfg.ServerArgs
+		if !planner.supportsX {
+			return plan, fmt.Errorf("X session launch is not supported on %s (support tier: %s)", planner.goos, planner.supportTier)
+		}
+		plan.ExistingX = cfg.LockTTY && planner.displays.IsDisplayActive(cfg.Display)
+		plan.Display = cfg.Display
+		var err error
+		if !plan.ExistingX {
+			plan.Display, err = planner.displays.FindFreeDisplay()
+			if err != nil {
+				if !request.DryRun {
+					return plan, fmt.Errorf("Failed to find free display: %w", err)
+				}
+				fmt.Fprintf(streams.Err, "Dry run warning: Failed to find free display: %v. Assuming :0.\n", err)
+				plan.Display = 0
+			}
+		}
+		plan.VT, err = planner.displays.GetVT(cfg.XTTY, plan.Display)
+		if err != nil {
+			if !request.DryRun {
+				return plan, fmt.Errorf("Failed to get VT: %w", err)
+			}
+			fmt.Fprintf(streams.Err, "Dry run warning: Failed to get VT: %v. Assuming VT7.\n", err)
+			plan.VT = "7"
+		}
+		if !plan.ExistingX {
+			plan.Args, err = ParseGraphicalExec(selected.Exec)
+			if err != nil {
+				return plan, fmt.Errorf("Invalid X session command: %w", err)
+			}
+		}
+	default:
+		return plan, fmt.Errorf("Unknown session type: %s", selected.Type)
+	}
+	return plan, nil
+}
+
+func describeSessionLaunch(output io.Writer, plan LaunchPlan) error {
+	var err error
+	switch plan.Kind {
+	case "C":
+		_, err = fmt.Fprintf(output, "Dry run: would execute console program: %s %v\n", plan.Args[0], plan.Args[1:])
+		if err == nil && plan.LoginArg0 != "" {
+			_, err = fmt.Fprintf(output, "Dry run: login shell argv[0]=%s\n", plan.LoginArg0)
+		}
+	case "W":
+		_, err = fmt.Fprintf(output, "Dry run: would execute Wayland program: %s %v\n", plan.Args[0], plan.Args[1:])
+	case "X":
+		if plan.ExistingX {
+			_, err = fmt.Fprintf(output, "Dry run: would switch to existing X session on display :%d VT%s\n", plan.Display, plan.VT)
+		} else {
+			_, err = fmt.Fprintf(output, "Dry run: would launch X session: %v on display :%d VT%s\n", plan.Args, plan.Display, plan.VT)
+			if err == nil {
+				_, err = fmt.Fprintf(output, "X server args: %v\n", plan.ServerArgs)
+			}
+		}
+	}
+	return err
+}
+
+type sessionEnvironment struct {
+	base       []string
+	pid        int
+	pamEnvFile string
+	directory  func(string, io.Writer) (string, error)
+	currentVT  func() string
+	notices    Streams
+}
+
+type sessionPersistence struct {
+	save              func(string, string, int) error
+	saveAuthenticated func(*config.AccountInfo, string) error
+	uid               int
+}
+
+type programLauncher struct {
+	exec      func(string, []string, []string) error
+	supervise func(SupervisedSessionSpec) (int, error)
+	launchX   func(x11.LaunchOptions) error
+	lookPath  func(string) (string, error)
+	switchVT  func(string) error
+}
+
+// The executor owns child execution and the TTY lease. Environment and state
+// capabilities are scoped to their separate operations, never global setters.
+type sessionExecutor struct {
+	environment sessionEnvironment
+	state       sessionPersistence
+	programs    programLauncher
+	prepareTTY  func(*config.AccountInfo) (TTYCleanup, string, error)
+}
+
+func newSessionExecutor() sessionExecutor {
+	return sessionExecutor{
+		environment: sessionEnvironment{base: os.Environ(), pid: os.Getpid(), pamEnvFile: "/etc/security/pam_env.conf", directory: resolveSessionCwd, currentVT: detectCurrentVT},
+		state:       sessionPersistence{save: config.SafeSaveStateAt, saveAuthenticated: saveStateAsUser, uid: os.Geteuid()},
+		programs:    programLauncher{exec: ExecProgram, supervise: runSupervisedSession, launchX: x11.LaunchXSessionWithOptions, lookPath: exec.LookPath, switchVT: x11.SwitchVT},
+		prepareTTY:  prepareTTYForAccount,
+	}
+}
+
+func launchSelectedSession(request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) error {
+	return newSessionExecutor().run(request, mode, chosen, plan, account, transaction, streams)
+}
+
+func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) ([]string, string, error) {
+	desktop, currentDesktop := ResolveDesktopMetadata(chosen.Session)
+	vt := plan.VT
+	if vt == "" {
+		vt = source.currentVT()
+	}
+	if transaction != nil {
+		if err := setPAMSessionMetadata(transaction, plan.Kind, desktop, currentDesktop, vt); err != nil {
+			return nil, "", err
+		}
+		if err := transaction.OpenSession(); err != nil {
+			return nil, "", fmt.Errorf("PAM open session failed: %w", err)
+		}
+		noticeOut, noticeErr := streams.Out, streams.Err
+		if source.notices.Out != nil {
+			noticeOut = source.notices.Out
+		}
+		if source.notices.Err != nil {
+			noticeErr = source.notices.Err
+		}
+		auth.FlushNotices(transaction.DrainNotices(), noticeOut, noticeErr)
+	}
+	directory, err := source.directory(account.HomeDir, streams.Err)
+	if err != nil {
+		return nil, "", fmt.Errorf("Failed to set working directory: %w", err)
+	}
+	var pamEnvironment []string
+	if transaction != nil {
+		pamEnvironment = transaction.Env()
+	}
+	environment, err := config.BuildGettySessionEnv(config.GettyEnvOptions{
+		LauncherEnv: source.base, Account: account, PamEnvFile: source.pamEnvFile,
+		PamSessionEnv: pamEnvironment, SessionType: plan.Kind, SessionName: chosen.Session.Name,
+		DesktopSession: desktop, CurrentDesktop: currentDesktop, WorkingDir: directory, SpawnPID: source.pid,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to build secure session environment: %w", err)
+	}
+	if plan.ShellEnv != "" {
+		environment = config.SetEnvValue(environment, "SHELL", plan.ShellEnv)
+	}
+	return environment, directory, nil
+}
+
+func (executor sessionExecutor) run(request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
+	if plan.ExistingX {
+		return executor.programs.switchVT(plan.VT)
+	}
+	var environment []string
+	var directory string
+	if mode == ModeGettyLogin {
+		var err error
+		environment, directory, err = executor.environment.getty(chosen, plan, account, transaction, streams)
+		if err != nil {
+			return err
+		}
+		restoreTTY, _, err := executor.prepareTTY(account)
+		if err != nil {
+			return fmt.Errorf("Failed to prepare TTY for user: %w", err)
+		}
+		if restoreTTY != nil {
+			defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restoreTTY()) }()
+		}
+		if err := executor.state.saveAuthenticated(account, chosen.Session.Name); err != nil {
+			fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err)
+		}
+	} else {
+		desktop, currentDesktop := ResolveDesktopMetadata(chosen.Session)
+		environment = config.BuildUserSessionEnv(config.UserEnvOptions{
+			BaseEnv: executor.environment.base, SessionType: plan.Kind, SessionName: chosen.Session.Name,
+			DesktopSession: desktop, CurrentDesktop: currentDesktop, SpawnPID: executor.environment.pid,
+		})
+		if chosen.Home != "" {
+			if err := executor.state.save(chosen.Home, chosen.Session.Name, executor.state.uid); err != nil {
+				fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err)
+			}
+		}
+	}
+	if request.DebugEnv {
+		if err := writeSessionDiagnostics(streams.Out, mode, plan.Kind, account, environment); err != nil {
+			return err
+		}
+	}
+	if plan.Kind == "X" {
+		cfg := chosen.Config
+		consoleKit := resolveUseConsoleKit(cfg, environment, executor.programs.lookPath)
+		options := x11.LaunchOptions{
+			Bin: plan.Args, Display: plan.Display, VT: plan.VT, ConsoleKit: consoleKit, CKTimeout: cfg.CKTimeout,
+			AltStartX: cfg.AltStartX, StartXLog: cfg.StartXLog, ServerArgs: cfg.ServerArgs, Env: environment, Dir: directory,
+		}
+		if mode == ModeGettyLogin {
+			uid, gid := account.UID, account.GID
+			options.UID, options.GID, options.Groups = &uid, &gid, account.Groups
+			options.CurrentVT = executor.environment.currentVT()
+		}
+		result = executor.programs.launchX(options)
+		if result != nil {
+			return fmt.Errorf("Failed to launch X session: %w", result)
+		}
+		if mode == ModeGettyLogin {
+			return &cmd.ErrExitCode{Code: 0}
+		}
+		return nil
+	}
+	if mode == ModeGettyLogin {
+		code, err := executor.programs.supervise(SupervisedSessionSpec{
+			Binary: plan.Binary, Args: plan.Args, Env: environment, Dir: directory, Account: account,
+			Stdin: streams.In, Stdout: streams.Out, Stderr: streams.Err,
+		})
+		if err != nil {
+			return fmt.Errorf("Failed to run session: %w", err)
+		}
+		return &cmd.ErrExitCode{Code: code}
+	}
+	if err := executor.programs.exec(plan.Binary, plan.Args, environment); err != nil {
+		return fmt.Errorf("Failed to exec: %w", err)
+	}
+	return nil
+}
