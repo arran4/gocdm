@@ -1,0 +1,4 @@
+root:x:0:0:root:/root:/bin/bash
+alice:x:1001:1002:Alice:/home/alice:/bin/zsh
+noshell:x:1003:1003:NoShell:/home/noshell:
+baduid:x:notanumber:1004:Bad:/home/bad:/bin/sh
