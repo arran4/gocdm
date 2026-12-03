@@ -9,33 +9,41 @@ import (
 )
 
 type fakePAMHandle struct {
-	events     []string
-	tty        string
-	pamUser    string
-	putEnv     []string
-	envList    map[string]string
-	conv       func(pamConvStyle, string) (string, error)
-	authErr    error
-	acctErr    error
-	setCredErr error
-	openErr    error
-	closeErr   error
-	endErr     error
-	onAuth     func(conv func(pamConvStyle, string) (string, error))
-	onAcctMgmt func(conv func(pamConvStyle, string) (string, error))
-	onSetCred  func(flag pamCredFlag, conv func(pamConvStyle, string) (string, error))
-	onOpen     func(conv func(pamConvStyle, string) (string, error))
-	onClose    func(conv func(pamConvStyle, string) (string, error))
+	events                                       []string
+	tty                                          string
+	pamUser                                      string
+	putEnv                                       []string
+	envList                                      map[string]string
+	conv                                         func(pamConvStyle, string) (string, error)
+	ttyErr, userErr, envErr, deleteErr, tokenErr error
+	authErr                                      error
+	acctErr                                      error
+	setCredErr                                   error
+	openErr                                      error
+	closeErr                                     error
+	endErr                                       error
+	onToken                                      func(func(pamConvStyle, string) (string, error))
+	onAuth                                       func(conv func(pamConvStyle, string) (string, error))
+	onAcctMgmt                                   func(conv func(pamConvStyle, string) (string, error))
+	onSetCred                                    func(flag pamCredFlag, conv func(pamConvStyle, string) (string, error))
+	onOpen                                       func(conv func(pamConvStyle, string) (string, error))
+	onClose                                      func(conv func(pamConvStyle, string) (string, error))
 }
 
 func (f *fakePAMHandle) SetItemTTY(tty string) error {
 	f.tty = tty
 	f.events = append(f.events, "set_tty:"+tty)
-	return nil
+	return f.ttyErr
 }
 
 func (f *fakePAMHandle) GetItemUser() (string, error) {
 	f.events = append(f.events, "get_user")
+	if f.userErr != nil {
+		return "", f.userErr
+	}
+	if f.pamUser == "" {
+		return "alice", nil
+	}
 	return f.pamUser, nil
 }
 
@@ -73,7 +81,7 @@ func (f *fakePAMHandle) SetCred(flag pamCredFlag) error {
 	if flag == credEstablish {
 		return f.setCredErr
 	}
-	return nil
+	return f.deleteErr
 }
 
 func (f *fakePAMHandle) OpenSession() error {
@@ -86,7 +94,7 @@ func (f *fakePAMHandle) OpenSession() error {
 
 func (f *fakePAMHandle) GetEnvList() (map[string]string, error) {
 	f.events = append(f.events, "getenvlist")
-	return f.envList, nil
+	return f.envList, f.envErr
 }
 
 func (f *fakePAMHandle) CloseSession() error {
@@ -114,13 +122,13 @@ func TestPAMTransactionFullLifecycleAndNotices(t *testing.T) {
 			if err != nil || pw != "secret" {
 				t.Fatalf("expected password prompt reply, got (%q, %v)", pw, err)
 			}
-			_, _ = conv(convTextInfo, "  Welcome banner line 1\n  Welcome line 2")
+			_, _ = conv(convTextInfo, scenarioFixture(t, "PAMTransactionFullLifecycleAndNotices-28682787.txt"))
 		},
 		onAcctMgmt: func(conv func(pamConvStyle, string) (string, error)) {
 			_, _ = conv(convErrorMsg, "Password expires in 3 days")
 		},
 		onOpen: func(conv func(pamConvStyle, string) (string, error)) {
-			_, _ = conv(convTextInfo, "  __  __  ___ _____ ____ \n |  \\/  |/ _ \\_   _|  _ \\")
+			_, _ = conv(convTextInfo, scenarioFixture(t, "PAMTransactionFullLifecycleAndNotices-210c9bcf.txt"))
 		},
 	}
 
@@ -151,7 +159,7 @@ func TestPAMTransactionFullLifecycleAndNotices(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	FlushNotices(notices, &stdout, &stderr)
 
-	if !strings.Contains(stdout.String(), "  Welcome banner line 1\n  Welcome line 2\n") {
+	if !strings.Contains(stdout.String(), scenarioFixture(t, "PAMTransactionFullLifecycleAndNotices-dc316316.txt")) {
 		t.Fatalf("expected indented auth notice preserved on stdout, got %q", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "  __  __  ___") {
@@ -166,7 +174,10 @@ func TestPAMTransactionFullLifecycleAndNotices(t *testing.T) {
 		t.Fatalf("expected empty second DrainNotices, got %+v", second)
 	}
 
-	env := sess.Env()
+	env, err := sess.Env()
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantEnv := []string{"XDG_RUNTIME_DIR=/run/user/1001", "XDG_SESSION_ID=5"}
 	if !reflect.DeepEqual(env, wantEnv) {
 		t.Fatalf("Env() = %v, want %v", env, wantEnv)
@@ -255,7 +266,7 @@ func TestPAMTransactionRollbackOnFailures(t *testing.T) {
 		if err := sess.CloseSession(); err != nil {
 			t.Fatalf("unexpected CloseSession error after rollback: %v", err)
 		}
-		want := []string{"set_tty:tty1", "authenticate", "acct_mgmt", "get_user", "setcred:establish", "open_session", "setcred:delete", "end"}
+		want := []string{"set_tty:tty1", "authenticate", "acct_mgmt", "get_user", "setcred:establish", "open_session", "close_session", "setcred:delete", "end"}
 		if !reflect.DeepEqual(h.events, want) {
 			t.Fatalf("events = %v, want %v", h.events, want)
 		}
@@ -305,4 +316,12 @@ func TestPAMSequentialLoginsCleanState(t *testing.T) {
 			t.Fatalf("close %d failed: %v", i, err)
 		}
 	}
+}
+
+func (f *fakePAMHandle) ChangeAuthToken() error {
+	f.events = append(f.events, "change_token")
+	if f.onToken != nil {
+		f.onToken(f.conv)
+	}
+	return f.tokenErr
 }

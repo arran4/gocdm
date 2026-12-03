@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -620,11 +621,11 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 			return []session.Session{{Name: "zsh", Exec: "/usr/bin/zsh", Type: "C", Path: shellsPath, IsShell: true}}, nil
 		}
 		var closed bool
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: &spyLoginSession{username: "alice", closeCalled: &closed}}
 		}
-		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-			return "alice", "pw", authFunc("alice", "pw")
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+			return &testConversation{responses: []string{"alice", "pw"}}, nil
 		}
 		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
 		scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error { return nil }

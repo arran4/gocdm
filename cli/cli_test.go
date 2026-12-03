@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
@@ -12,12 +13,12 @@ import (
 	"testing"
 )
 
-type mockLoginSession struct{}
+type mockLoginSession struct{ username string }
 
-func (m mockLoginSession) Username() string               { return "" }
+func (m mockLoginSession) Username() string               { return m.username }
 func (m mockLoginSession) SetEnv(key, value string) error { return nil }
 func (m mockLoginSession) OpenSession() error             { return nil }
-func (m mockLoginSession) Env() []string                  { return nil }
+func (m mockLoginSession) Env() ([]string, error)         { return nil, nil }
 func (m mockLoginSession) DrainNotices() []auth.Notice    { return nil }
 func (m mockLoginSession) CloseSession() error            { return nil }
 
@@ -25,11 +26,15 @@ type mockAuthenticator struct {
 	err error
 }
 
-func (m mockAuthenticator) Authenticate(username, password string) (auth.LoginSession, error) {
+func (m mockAuthenticator) AuthenticateConversation(conversation auth.Conversation, _ string) (auth.LoginSession, error) {
+	username, _, err := testConversationCredentials(conversation)
+	if err != nil {
+		return nil, err
+	}
 	if m.err != nil {
 		return nil, m.err
 	}
-	return mockLoginSession{}, nil
+	return mockLoginSession{username: username}, nil
 }
 func TestValidateTTYStreams(t *testing.T) {
 	for _, dry := range []bool{false, true} {
@@ -57,8 +62,7 @@ func TestRunDryRunNoSessions(t *testing.T) {
 	selector := newSessionSelector()
 	selector.files.home = func() (string, error) { return "", nil }
 	selector.discover = func(string) ([]session.Session, error) { return nil, nil }
-	err := RunSession(Selection{Mode: ModeSelectUser, DryRun: true},
-		ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
+	err := RunSession(Selection{Mode: ModeSelectUser, DryRun: true}, SessionContext{Context: context.Background()}, ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
 		SelectionOperation(selector.choose),
 		Streams{Out: io.Discard, Err: io.Discard},
 	)
@@ -72,12 +76,12 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	mockEnvFiles(t, scenario)
 	mockUnsupported(t, scenario)
 
-	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(service string) auth.ConversationAuthenticator {
 		return mockAuthenticator{}
 	}
-	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "", "", fmt.Errorf("prompt failed") }
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		return "", "", fmt.Errorf("prompt failed")
+
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return nil, fmt.Errorf("prompt failed")
 	}
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
@@ -100,7 +104,7 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	if !exited || code != 1 {
 		t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 	}
-	if !strings.Contains(string(out), "Authentication prompt failed") {
+	if !strings.Contains(string(out), "prompt failed") {
 		t.Fatalf("expected prompt failure message, got %q", string(out))
 	}
 }
@@ -109,13 +113,13 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	mockEnvFiles(t, scenario)
 	mockUnsupported(t, scenario)
 
-	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(service string) auth.ConversationAuthenticator {
 		return mockAuthenticator{err: fmt.Errorf("pam denied")}
 	}
-	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "badpass", nil }
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		err := authFunc("demo", "badpass")
-		return "demo", "badpass", err
+
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+
+		return &testConversation{responses: []string{"demo", "badpass"}}, nil
 	}
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
@@ -138,7 +142,7 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	if !exited || code != 1 {
 		t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 	}
-	if !strings.Contains(string(out), "Authentication prompt failed or cancelled") {
+	if !strings.Contains(string(out), "pam denied") {
 		t.Fatalf("expected authentication failure message, got %q", string(out))
 	}
 }
@@ -159,11 +163,12 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	scenario.executor.state.save = func(home string, selection config.State, expectedUID int) error { return nil }
 	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
 	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error { return nil }
-	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator { return mockAuthenticator{} }
-	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "secret", nil }
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		err := authFunc("demo", "secret")
-		return "demo", "secret", err
+	scenario.authentication.newAuthenticator = func(service string) auth.ConversationAuthenticator { return mockAuthenticator{} }
+
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+
+		return &testConversation{responses: []string{"demo", "secret"}}, nil
+
 	}
 	scenario.process.IsTerminal = func(fd int) bool { return true }
 	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }

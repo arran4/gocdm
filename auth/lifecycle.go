@@ -78,13 +78,14 @@ func (b *noticeBuffer) FormatForError() string {
 }
 
 type managedLoginSession struct {
-	mu              sync.Mutex
-	handle          pamHandle
-	username        string
-	notices         *noticeBuffer
-	credEstablished bool
-	sessionOpened   bool
-	closed          bool
+	mu                   sync.Mutex
+	handle               pamHandle
+	conversation         *conversationState
+	username             string
+	notices              *noticeBuffer
+	credentialsAttempted bool
+	sessionAttempted     bool
+	closed               bool
 }
 
 func (s *managedLoginSession) Username() string {
@@ -106,7 +107,7 @@ func (s *managedLoginSession) SetEnv(key, value string) error {
 	if s.closed {
 		return fmt.Errorf("cannot set PAM environment on closed session")
 	}
-	if s.sessionOpened {
+	if s.sessionAttempted {
 		return fmt.Errorf("cannot set PAM environment %q after session is opened", key)
 	}
 	return s.handle.PutEnv(key + "=" + value)
@@ -118,39 +119,33 @@ func (s *managedLoginSession) OpenSession() error {
 	if s.closed {
 		return fmt.Errorf("cannot open closed PAM session")
 	}
-	if s.sessionOpened {
+	if s.sessionAttempted {
 		return fmt.Errorf("PAM session is already open")
 	}
-
-	if err := s.handle.SetCred(credEstablish); err != nil {
-		msg := s.notices.FormatForError()
-		endErr := s.handle.End()
-		s.closed = true
-		return formatStageError("PAM establish credentials failed", err, msg, endErr)
+	s.credentialsAttempted = true
+	credentialErr := s.handle.SetCred(credEstablish)
+	if err := s.conversation.finishStage("PAM establish credentials", credentialErr); err != nil {
+		notices := s.legacyErrorNotices()
+		return formatStageError("PAM establish credentials failed", err, notices, s.closeLocked())
 	}
-	s.credEstablished = true
-
-	if err := s.handle.OpenSession(); err != nil {
-		msg := s.notices.FormatForError()
-		delErr := s.handle.SetCred(credDelete)
-		endErr := s.handle.End()
-		s.credEstablished = false
-		s.closed = true
-		return formatStageError("PAM open session failed", err, msg, errors.Join(delErr, endErr))
+	s.sessionAttempted = true
+	openErr := s.handle.OpenSession()
+	if err := s.conversation.finishStage("PAM open session", openErr); err != nil {
+		notices := s.legacyErrorNotices()
+		return formatStageError("PAM open session failed", err, notices, s.closeLocked())
 	}
-	s.sessionOpened = true
 	return nil
 }
 
-func (s *managedLoginSession) Env() []string {
+func (s *managedLoginSession) Env() ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.handle == nil {
-		return nil
+		return nil, fmt.Errorf("cannot retrieve environment from closed PAM transaction")
 	}
 	envMap, err := s.handle.GetEnvList()
-	if err != nil || len(envMap) == 0 {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("PAM environment retrieval: %w", err)
 	}
 	keys := make([]string, 0, len(envMap))
 	for k := range envMap {
@@ -161,7 +156,7 @@ func (s *managedLoginSession) Env() []string {
 	for _, k := range keys {
 		env = append(env, k+"="+envMap[k])
 	}
-	return env
+	return env, nil
 }
 
 func (s *managedLoginSession) DrainNotices() []Notice {
@@ -174,35 +169,41 @@ func (s *managedLoginSession) DrainNotices() []Notice {
 func (s *managedLoginSession) CloseSession() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.closeLocked()
+}
+
+func (s *managedLoginSession) closeLocked() error {
 	if s.closed || s.handle == nil {
 		return nil
 	}
-
-	var errs []error
-	if s.sessionOpened {
-		if err := s.handle.CloseSession(); err != nil {
-			errs = append(errs, fmt.Errorf("PAM close session: %w", err))
-		}
-	}
-	if s.credEstablished {
-		if err := s.handle.SetCred(credDelete); err != nil {
-			errs = append(errs, fmt.Errorf("PAM delete credentials: %w", err))
-		}
-	}
-	if err := s.handle.End(); err != nil {
-		errs = append(errs, fmt.Errorf("PAM end: %w", err))
-	}
-
-	s.sessionOpened = false
-	s.credEstablished = false
 	s.closed = true
-	return errors.Join(errs...)
+	var failures []error
+	if s.sessionAttempted {
+		s.sessionAttempted = false
+		if err := s.conversation.finishStage("PAM close session", s.handle.CloseSession()); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if s.credentialsAttempted {
+		s.credentialsAttempted = false
+		if err := s.conversation.finishStage("PAM delete credentials", s.handle.SetCred(credDelete)); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := s.conversation.finishStage("PAM end", s.handle.End()); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 func formatStageError(prefix string, stageErr error, noticeText string, cleanupErr error) error {
-	err := fmt.Errorf("%s: %w", prefix, stageErr)
+	err := stageErr
+	var stage *StageError
+	if !errors.As(stageErr, &stage) {
+		err = fmt.Errorf("%s: %w", prefix, stageErr)
+	}
 	if cleanupErr != nil {
-		err = fmt.Errorf("%w (cleanup error: %v)", err, cleanupErr)
+		err = errors.Join(err, &CleanupError{Err: cleanupErr})
 	}
 	if noticeText != "" {
 		err = fmt.Errorf("%w: %s", err, noticeText)
@@ -210,55 +211,22 @@ func formatStageError(prefix string, stageErr error, noticeText string, cleanupE
 	return err
 }
 
-func runPAMAuthenticate(
-	username, password, tty string,
-	start func(conv func(pamConvStyle, string) (string, error)) (pamHandle, error),
-) (LoginSession, error) {
-	notices := &noticeBuffer{}
-	conv := func(style pamConvStyle, msg string) (string, error) {
-		switch style {
-		case convPromptEchoOff:
-			return password, nil
-		case convPromptEchoOn:
-			return username, nil
-		case convTextInfo:
-			notices.Add(NoticeInfo, msg)
-			return "", nil
-		case convErrorMsg:
-			notices.Add(NoticeError, msg)
-			return "", nil
-		default:
-			return "", fmt.Errorf("unsupported PAM style: %v", style)
+func (s *managedLoginSession) legacyErrorNotices() string {
+	if s.notices == nil {
+		return ""
+	}
+	return s.notices.FormatForError()
+}
+
+func runPAMAuthenticate(username, password, tty string, start func(func(pamConvStyle, string) (string, error)) (pamHandle, error)) (LoginSession, error) {
+	fixed := &fixedConversation{username: username, password: password, notices: &noticeBuffer{}}
+	// Clearing fields releases retained references; Go strings are not securely erasable.
+	defer func() { fixed.username = ""; fixed.password = "" }()
+	session, err := runPAMConversation(fixed, tty, start)
+	if err != nil {
+		if text := fixed.notices.FormatForError(); text != "" {
+			return nil, fmt.Errorf("%w: %s", err, text)
 		}
 	}
-
-	h, err := start(conv)
-	if err != nil {
-		return nil, err
-	}
-
-	if tty != "" {
-		_ = h.SetItemTTY(tty)
-	}
-
-	if err := h.Authenticate(); err != nil {
-		endErr := h.End()
-		return nil, formatStageError("PAM authentication failed", err, notices.FormatForError(), endErr)
-	}
-
-	if err := h.AcctMgmt(); err != nil {
-		endErr := h.End()
-		return nil, formatStageError("account management failed", err, notices.FormatForError(), endErr)
-	}
-
-	canonUser := username
-	if pamUser, err := h.GetItemUser(); err == nil && strings.TrimSpace(pamUser) != "" {
-		canonUser = strings.TrimSpace(pamUser)
-	}
-
-	return &managedLoginSession{
-		handle:   h,
-		username: canonUser,
-		notices:  notices,
-	}, nil
+	return session, err
 }

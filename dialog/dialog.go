@@ -2,10 +2,7 @@ package dialog
 
 import (
 	"fmt"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -44,7 +41,7 @@ func MapColor(colorName string) tcell.Color {
 // Returns the index of the selected option (0-based relative to options), or error.
 // Options are ScreenOption and ThemeOption; later options of the same type win.
 func ShowMenu(title string, options []string, details []string, startIdx int, defaultIdx int, theme string, version string, opts ...any) (int, error) {
-	app, rc, err := newDialog(theme, opts)
+	app, rc, ctx, err := newDialog(theme, opts)
 	if err != nil {
 		return -1, err
 	}
@@ -136,18 +133,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		return event
 	})
 
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		if _, ok := <-sigs; ok {
-			selectionError = fmt.Errorf("cancelled")
-			app.Stop()
-		}
-	}()
-
-	err = app.SetRoot(rootFlex, true).Run()
-	signal.Stop(sigs)
-	close(sigs)
+	err = runDialog(app, rootFlex, ctx)
 
 	if err != nil {
 		return -1, err

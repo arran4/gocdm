@@ -2,75 +2,86 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"strings"
-	"testing"
-
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
+	"io"
+	"strings"
+	"testing"
 )
 
-type authenticationFunction func(string, string) (auth.LoginSession, error)
+type authenticationFunction func(auth.Conversation, string) (auth.LoginSession, error)
 
-func (f authenticationFunction) Authenticate(user, password string) (auth.LoginSession, error) {
-	return f(user, password)
+func (function authenticationFunction) AuthenticateConversation(conversation auth.Conversation, tty string) (auth.LoginSession, error) {
+	return function(conversation, tty)
 }
 
 func TestAuthenticationTransfersOrClosesItsTransaction(t *testing.T) {
-	for _, scenario := range []string{"success", "account-failure", "cancel-after-authentication", "cleanup-failure"} {
+	for _, scenario := range []string{"success", "account-failure", "cancel-after-authentication", "cancel-after-lookup", "cleanup-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			var events []string
 			transaction := &ownedTransaction{events: &events}
-			failure := errors.New("account or prompt failed")
-			cleanupFailure := errors.New("close failed")
+			failure := errors.New("account failed")
+			cleanup := errors.New("close failed")
 			if scenario == "cleanup-failure" {
-				transaction.closeErr = cleanupFailure
+				transaction.closeErr = cleanup
 			}
 			service := newAuthenticationServices()
-			service.newAuthenticator = func(name string) auth.Authenticator {
+			service.tty = func(io.Reader) (string, error) { return "tty9", nil }
+			service.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+				return &testConversation{responses: []string{"entered-user", "private-response"}}, nil
+			}
+			service.newAuthenticator = func(name string) auth.ConversationAuthenticator {
 				if name != "test-service" {
-					t.Fatalf("PAM service=%q", name)
+					t.Fatalf("service=%q", name)
 				}
-				return authenticationFunction(func(user, password string) (auth.LoginSession, error) {
-					if user != "entered-user" || password != "private-response" {
-						t.Fatal("prompt inputs not forwarded to authenticator")
+				return authenticationFunction(func(conversation auth.Conversation, tty string) (auth.LoginSession, error) {
+					user, response, err := testConversationCredentials(conversation)
+					if err != nil || tty != "tty9" || user != "entered-user" || response != "private-response" {
+						t.Fatal("conversation or terminal input was lost")
+					}
+					if scenario == "cancel-after-authentication" {
+						cancel()
 					}
 					return transaction, nil
 				})
 			}
-			service.tui = func(_, _, _ string, authenticate func(string, string) error) (string, string, error) {
-				if err := authenticate("entered-user", "private-response"); err != nil {
-					return "", "", err
-				}
-				if scenario == "cancel-after-authentication" {
-					return "", "", failure
-				}
-				return "entered-user", "private-response", nil
-			}
-			service.lookup = func(name, path string) (*config.AccountInfo, error) {
+			service.lookup = func(name, _ string) (*config.AccountInfo, error) {
 				if name != "canonical-user" {
-					t.Fatalf("lookup used entered name %q", name)
+					t.Fatalf("lookup used noncanonical account %q", name)
 				}
 				if scenario == "account-failure" || scenario == "cleanup-failure" {
 					return nil, failure
 				}
+				if scenario == "cancel-after-lookup" {
+					cancel()
+				}
 				return &config.AccountInfo{Username: name, UID: 1001, GID: 1002}, nil
 			}
 			var output bytes.Buffer
-			account, owned, err := service.run(Selection{PAMService: "test-service"}, config.DefaultConfig(), Streams{Out: &output, Err: &output})
+			account, owned, err := service.run(ctx, Selection{PAMService: "test-service"}, config.DefaultConfig(), Streams{In: bytes.NewReader(nil), Out: &output, Err: &output})
 			if scenario == "success" {
 				if err != nil || owned != transaction || transaction.closes != 0 || account.Username != "canonical-user" {
-					t.Fatalf("account=%v owned=%v closes=%d error=%v", account, owned, transaction.closes, err)
+					t.Fatalf("ownership err=%v closes=%d", err, transaction.closes)
 				}
-			} else if !errors.Is(err, failure) || owned != nil || transaction.closes != 1 {
-				t.Fatalf("failed authentication leaked or duplicated ownership: owned=%v closes=%d error=%v", owned, transaction.closes, err)
+			} else {
+				want := failure
+				if strings.HasPrefix(scenario, "cancel-") {
+					want = auth.ErrConversationCancelled
+				}
+				if !errors.Is(err, want) || owned != nil || transaction.closes != 1 {
+					t.Fatalf("failed ownership err=%v closes=%d", err, transaction.closes)
+				}
 			}
-			if scenario == "cleanup-failure" && !errors.Is(err, cleanupFailure) {
-				t.Fatalf("lost cleanup error: %v", err)
+			if scenario == "cleanup-failure" && !errors.Is(err, cleanup) {
+				t.Fatalf("cleanup cause lost: %v", err)
 			}
 			if output.Len() != 0 || (err != nil && strings.Contains(err.Error(), "private-response")) {
-				t.Fatalf("authentication rendered responses: output=%q error=%v", output.String(), err)
+				t.Fatal("authentication rendered a response")
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"io"
 	"os"
 
@@ -32,11 +33,16 @@ func (s Streams) defaults() Streams {
 
 // AuthenticationOperation transfers an authenticated transaction to the caller
 // on success. On failure it must close any transaction it acquired.
-type AuthenticationOperation func(Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error)
+type AuthenticationOperation func(context.Context, Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error)
 type ConfigurationOperation func(Selection, OperatingMode) (*config.Config, error)
-type SelectionOperation func(Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error)
+type SelectionOperation func(context.Context, Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error)
 type PlanningOperation func(Selection, OperatingMode, SessionChoice, Streams) (LaunchPlan, error)
-type ExecutionOperation func(Selection, OperatingMode, SessionChoice, LaunchPlan, *config.AccountInfo, auth.LoginSession, Streams) error
+type ExecutionOperation func(context.Context, Selection, OperatingMode, SessionChoice, LaunchPlan, *config.AccountInfo, auth.LoginSession, Streams) error
+
+// SessionContext supplies a host-managed lifetime. When omitted, direct getty
+// mode owns SIGINT/SIGTERM cancellation from authentication through logout.
+// A supplied context leaves signal policy with the embedding host.
+type SessionContext struct{ Context context.Context }
 
 // SessionChoice is the selected session and the configuration used to select it.
 type SessionChoice struct {

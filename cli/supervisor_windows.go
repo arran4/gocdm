@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,7 +16,11 @@ func runSupervisedSession(spec SupervisedSessionSpec) (int, error) {
 	if len(args) == 0 {
 		args = []string{spec.Binary}
 	}
-	cmd := exec.Command(spec.Binary)
+	ctx := spec.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, spec.Binary)
 	cmd.Args = args
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir

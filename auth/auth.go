@@ -24,7 +24,7 @@ type Notice struct {
 
 // FlushNotices writes buffered PAM notices to stdout/stderr without altering internal whitespace
 // (such as MOTD formatting), skipping empty/whitespace-only entries.
-func FlushNotices(notices []Notice, stdout, stderr io.Writer) {
+func FlushNotices(notices []Notice, stdout, stderr io.Writer) error {
 	for _, n := range notices {
 		if strings.TrimSpace(n.Text) == "" {
 			continue
@@ -34,14 +34,19 @@ func FlushNotices(notices []Notice, stdout, stderr io.Writer) {
 			out = stderr
 		}
 		if out == nil {
-			continue
+			return fmt.Errorf("PAM notice output is unavailable")
 		}
 		if strings.HasSuffix(n.Text, "\n") {
-			_, _ = fmt.Fprint(out, n.Text)
+			if _, err := fmt.Fprint(out, n.Text); err != nil {
+				return fmt.Errorf("write PAM notice: %w", err)
+			}
 		} else {
-			_, _ = fmt.Fprintln(out, n.Text)
+			if _, err := fmt.Fprintln(out, n.Text); err != nil {
+				return fmt.Errorf("write PAM notice: %w", err)
+			}
 		}
 	}
+	return nil
 }
 
 // LoginSession represents an authenticated PAM transaction lifecycle.
@@ -49,7 +54,7 @@ type LoginSession interface {
 	Username() string
 	SetEnv(key, value string) error
 	OpenSession() error
-	Env() []string
+	Env() ([]string, error)
 	DrainNotices() []Notice
 	CloseSession() error
 }

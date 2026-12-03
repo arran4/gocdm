@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -72,6 +73,13 @@ func runSupervisedSession(spec SupervisedSessionSpec) (int, error) {
 }
 
 func runSupervisedSessionWithSignals(spec SupervisedSessionSpec, testSigs <-chan os.Signal) (int, error) {
+	ctx := spec.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return 1, err
+	}
 	args := spec.Args
 	if len(args) == 0 {
 		args = []string{spec.Binary}
@@ -162,12 +170,16 @@ func runSupervisedSessionWithSignals(spec SupervisedSessionSpec, testSigs <-chan
 	stopForward := make(chan struct{})
 	forwardDone := make(chan struct{})
 	childPID := cmd.Process.Pid
+	cancelled := ctx.Done()
 	go func() {
 		defer close(forwardDone)
 		for {
 			select {
 			case <-stopForward:
 				return
+			case <-cancelled:
+				_ = syscall.Kill(-childPID, syscall.SIGTERM)
+				cancelled = nil
 			case sig, ok := <-forwardSrc:
 				if !ok {
 					return

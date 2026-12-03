@@ -1,6 +1,7 @@
 package x11
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -141,6 +142,7 @@ func (system *System) GetVT(xtty string, display int) (string, error) {
 
 // LaunchOptions configures X session launching and optional child credential drop/workdir.
 type LaunchOptions struct {
+	Context    context.Context
 	Bin        []string
 	Display    int
 	VT         string
@@ -186,6 +188,13 @@ func (system *System) LaunchXSessionWithOptions(opts LaunchOptions) error {
 }
 
 func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) (result error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	bin := opts.Bin
 	display := opts.Display
 	vt := opts.VT
@@ -294,6 +303,7 @@ func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-c
 	}
 
 	stopForward := make(chan struct{})
+	cancelled := ctx.Done()
 	forwardDone := make(chan struct{})
 	go func() {
 		defer close(forwardDone)
@@ -301,6 +311,9 @@ func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-c
 			select {
 			case <-stopForward:
 				return
+			case <-cancelled:
+				signalProcessGroup(cmd.Process, syscall.SIGTERM)
+				cancelled = nil
 			case sig, ok := <-forwardSrc:
 				if !ok {
 					return
