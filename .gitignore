@@ -278,3 +278,8 @@ $RECYCLE.BIN/
 # End of https://www.toptal.com/developers/gitignore/api/osx,vim,node,linux,grunt,windows,composer,sublimetext,visualstudiocode
 build/
 coverage.out
+
+/docs/public/
+/docs/resources/
+
+/docs/.hugo_build.lock

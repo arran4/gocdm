@@ -41,6 +41,7 @@ archives:
       - license.txt
       - README.md
       - profile.sh
+      - examples/cdmrc
       - src: themes
         dst: themes
     ids:
@@ -57,8 +58,21 @@ nfpms:
     homepage: https://github.com/arran4/gocdm
     maintainer: gocdm maintainers <example@example.com>
     description: gocdm is a console display manager
-    license: MIT
+    license: GPL-2.0
     bindir: /usr/local/bin
+    conflicts:
+      - gocdm-nopam
+    contents: &package-data
+      - src: README.md
+        dst: /usr/share/doc/gocdm/README.md
+      - src: license.txt
+        dst: /usr/share/doc/gocdm/license.txt
+      - src: profile.sh
+        dst: /usr/share/doc/gocdm/profile.sh
+      - src: examples/cdmrc
+        dst: /usr/share/doc/gocdm/cdmrc.example
+      - src: themes/*
+        dst: /usr/share/gocdm/themes/
     ids:
       - gocdm
   - id: gocdm-nopam
@@ -71,8 +85,11 @@ nfpms:
     homepage: https://github.com/arran4/gocdm
     maintainer: gocdm maintainers <example@example.com>
     description: gocdm is a console display manager (without pam support)
-    license: MIT
+    license: GPL-2.0
     bindir: /usr/local/bin
+    conflicts:
+      - gocdm
+    contents: *package-data
     ids:
       - gocdm-nopam
 checksum:
