@@ -18,7 +18,7 @@ login services. Review output for personal information and credentials before sh
 | No sessions or a missing desktop | Install the desktop, check its `.desktop` Exec/TryExec and Hidden/NoDisplay fields, or provide aligned config arrays. |
 | `startx` or another required tool missing | Install the tool appropriate to that session; external `dialog` is unnecessary. |
 | Authentication rejected | Verify a PAM-enabled build and the intended service; inspect the distribution's authentication logs. Preserve account and MFA policy. |
-| Session environment cannot be built | Check canonical account data and `/etc/security/pam_env.conf`; do not fall back to the privileged launcher's environment. |
+| Session environment cannot be built | Check canonical account data and the configured PAM service's environment modules. Put distribution environment settings in PAM policy. |
 | Runtime directory or D-Bus absent | Check PAM/logind/elogind and the desktop session setup; a directory created by hand is not a replacement for a managed runtime session. |
 | Saved state ownership/symlink refusal | Inspect `~/.config/gocdm` and `state.json`; repair only the specific confirmed owner/path after checking for symlinks. GoCDM will not recursively chown the tree. |
 | Home unavailable | Check the account's home and access rights. The development launcher warns when falling back to `/`. |
@@ -40,7 +40,8 @@ For systemd getty tests, inspect `journalctl -u getty@tty2.service` from your re
 session. In a successfully launched desktop, inspect `loginctl session-status` and
 `loginctl list-sessions`. On other systems use the equivalent PAM/session logs.
 
-The current fixed-credential PAM UI cannot be assumed to support an arbitrary MFA or
-password-change stack. [PAM conversation work](https://github.com/arran4/gocdm/issues/122)
-is in progress. Do not weaken the PAM stack to work around a client limitation.
-Report the stage and sanitized error in the [issue tracker](https://github.com/arran4/gocdm/issues).
+If a PAM challenge fails, record the stage and the service name. Prompt text
+and ordering come from the configured PAM modules. An expired account cannot
+start a session. A password change requires the configured password stack to
+complete successfully. Keep responses private when reporting a failure in the
+[issue tracker](https://github.com/arran4/gocdm/issues).

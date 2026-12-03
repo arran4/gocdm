@@ -59,7 +59,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 
 	for i, opt := range options {
 		// Prepend index to match dialog look
-		itemText := fmt.Sprintf("%d %s", i+startIdx, opt)
+		itemText := fmt.Sprintf("%d %s", i+startIdx, tview.Escape(opt))
 		list.AddItem(itemText, "", 0, nil)
 	}
 
@@ -121,7 +121,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 			if details != nil && idx >= 0 && idx < len(details) {
 				detailText := details[idx]
 				modal := tview.NewModal().
-					SetText(detailText).
+					SetText(tview.Escape(detailText)).
 					AddButtons([]string{"OK"}).
 					SetDoneFunc(func(buttonIndex int, buttonLabel string) {
 						app.SetRoot(rootFlex, true)

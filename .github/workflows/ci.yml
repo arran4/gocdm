@@ -249,6 +249,10 @@ jobs:
           go test -race ./...
           go test -tags=nopam ./...
           go test -race -tags=pam_integration ./auth
+      - name: Verify isolated authenticated-user kernel boundary
+        run: |
+          go test -tags=nopam,kernel_integration -c -o "$RUNNER_TEMP/gocdm-boundary-tests" ./cli
+          sudo "$RUNNER_TEMP/gocdm-boundary-tests" -test.v -test.run '^TestKernel'
       - name: Verify pinned CLI generation
         run: |
           go generate ./internal/generate

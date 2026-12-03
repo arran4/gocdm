@@ -45,8 +45,9 @@ the configuration policy described in [configuration](../configuration/).
 
 `startxlog` defaults to `/dev/null`. A custom log must be writable by the intended
 session user; avoid symlinks, nonregular files and paths belonging to other accounts.
-Privileged filesystem handling remains under review, so keep production deployment
-behind the [release-readiness checks](../validation/).
+In direct getty mode the authenticated account opens the log from its session
+working directory. A new log has mode 0600. Test production deployments against
+the [release-readiness checks](../validation/).
 
 For every desktop, test launch, logout, repeated login, notices, session identity,
 runtime directory and D-Bus. Headless discovery tests alone do not verify these.

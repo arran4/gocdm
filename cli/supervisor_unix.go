@@ -27,14 +27,15 @@ func accountCredential(acct *config.AccountInfo) (*syscall.Credential, error) {
 }
 
 func buildAccountCredential(acct *config.AccountInfo) (*syscall.Credential, error) {
-	if acct == nil || acct.UID < 0 || acct.GID < 0 {
+	if acct == nil || acct.UID < 0 || uint64(acct.UID) >= uint64(^uint32(0)) || acct.GID < 0 || uint64(acct.GID) >= uint64(^uint32(0)) {
 		return nil, fmt.Errorf("refusing to launch session as root without a valid authenticated account")
 	}
 	groups := make([]uint32, 0, len(acct.Groups)+1)
 	for _, g := range acct.Groups {
-		if g >= 0 {
-			groups = append(groups, uint32(g))
+		if g < 0 || uint64(g) >= uint64(^uint32(0)) {
+			return nil, fmt.Errorf("invalid authenticated supplementary group")
 		}
+		groups = append(groups, uint32(g))
 	}
 	if len(groups) == 0 {
 		groups = append(groups, uint32(acct.GID))
@@ -88,6 +89,7 @@ func runSupervisedSessionWithSignals(spec SupervisedSessionSpec, testSigs <-chan
 	cmd.Args = args
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir
+	cmd.ExtraFiles = spec.extraFiles
 	cmd.Stdin = spec.Stdin
 	if cmd.Stdin == nil {
 		cmd.Stdin = os.Stdin

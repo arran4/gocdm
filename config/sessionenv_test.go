@@ -226,6 +226,10 @@ func TestBuildGettySessionEnvTrustBoundary(t *testing.T) {
 			Account:     acct,
 			PamEnvFile:  pamEnvPath,
 			PamSessionEnv: []string{
+				"USER=alias",
+				"LOGNAME=alias",
+				"HOME=/other-account",
+				"SHELL=/other-shell",
 				"XDG_RUNTIME_DIR=/run/user/1001",
 				"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus",
 				"XDG_SESSION_ID=7",

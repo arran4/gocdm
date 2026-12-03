@@ -19,6 +19,12 @@ For the existing dry-run X11 VT probe, read and manually run
 [`scripts/manual/locktty_xtty_keep_test.sh`](https://github.com/arran4/gocdm/blob/master/scripts/manual/locktty_xtty_keep_test.sh).
 It is a diagnostic probe, not proof of successful login or authorization to modify a service.
 
+Run the isolated console echo and restoration probe with
+`scripts/manual/pam-console-pty.sh`. For native PAM test fixtures, run
+`go test -race -tags pam_integration ./auth` on Linux with PAM development headers.
+These exercises use temporary services or pseudoterminals. They leave host PAM and
+getty settings alone.
+
 Record actual system, init/PAM stack, binary commit, outcomes and sanitized logs in
 the relevant GitHub PR or issue. There is no claimed real-VT validation result on
 this page. A normal release requires functional and secure login evidence beyond

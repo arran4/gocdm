@@ -17,10 +17,12 @@ type selectionFiles struct {
 	loadState func(string, int) (*config.State, error)
 }
 
+type presentSessionMenu func(context.Context, string, []string, []string, int, int, string, string) (int, error)
+
 type sessionSelector struct {
 	files    selectionFiles
 	discover func(string) ([]session.Session, error)
-	menu     func(context.Context, string, []string, []string, int, int, string, string) (int, error)
+	menu     presentSessionMenu
 }
 
 func newSessionSelector() sessionSelector {
@@ -36,6 +38,9 @@ func newSessionSelector() sessionSelector {
 }
 
 func chooseSession(ctx context.Context, request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+	if mode == ModeGettyLogin {
+		return chooseAuthenticatedSession(ctx, request, cfg, account, streams)
+	}
 	return newSessionSelector().choose(ctx, request, mode, cfg, account, streams)
 }
 
@@ -95,14 +100,22 @@ func (selector sessionSelector) choose(ctx context.Context, request Selection, m
 	if err != nil {
 		return SessionChoice{}, err
 	}
+	return presentSession(ctx, request, cfg, state, sessions, home, selector.menu)
+}
+
+func presentSession(ctx context.Context, request Selection, cfg *config.Config, state *config.State, sessions []session.Session, home string, menu presentSessionMenu) (SessionChoice, error) {
+	if len(sessions) == 0 {
+		return SessionChoice{}, fmt.Errorf("no sessions are available")
+	}
+	var err error
 	index := session.PreferredIndex(sessions, state.LastSessionID, state.LastSession)
 	if len(sessions) != 1 || request.ForceMenu {
 		names, details := make([]string, len(sessions)), make([]string, len(sessions))
 		for i, session := range sessions {
-			names[i] = session.Name
-			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", session.Name, session.Exec, session.Type, session.Path)
+			names[i] = safeMenuText(session.Name)
+			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", names[i], safeMenuText(session.Exec), session.Type, safeMenuText(session.Path))
 		}
-		index, err = selector.menu(ctx, "Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
+		index, err = menu(ctx, "Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
 		if err != nil {
 			return SessionChoice{}, &cmd.ErrExitCode{Code: 2, Err: fmt.Errorf("Selection cancelled or error: %w", err)}
 		}
