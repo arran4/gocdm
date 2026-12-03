@@ -11,9 +11,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// testScreen is used for testing to inject a simulation screen.
-var testScreen tcell.Screen
-
 // MapColor maps a string color name to its tcell.Color equivalent.
 func MapColor(colorName string) tcell.Color {
 	switch strings.ToUpper(strings.TrimSpace(colorName)) {
@@ -45,18 +42,11 @@ func MapColor(colorName string) tcell.Color {
 // defaultIdx is the index of the option to pre-select.
 // theme is the path to the dialogrc file.
 // Returns the index of the selected option (0-based relative to options), or error.
-func ShowMenu(title string, options []string, details []string, startIdx int, defaultIdx int, theme string, version string) (int, error) {
-	app := tview.NewApplication()
-	if testScreen != nil {
-		app.SetScreen(testScreen)
-	}
-
-	var rc *DialogRC
-	if theme != "" {
-		parsed, err := ParseDialogRC(theme)
-		if err == nil {
-			rc = parsed
-		}
+// Options are ScreenOption and ThemeOption; later options of the same type win.
+func ShowMenu(title string, options []string, details []string, startIdx int, defaultIdx int, theme string, version string, opts ...any) (int, error) {
+	app, rc, err := newDialog(theme, opts)
+	if err != nil {
+		return -1, err
 	}
 
 	list := tview.NewList()
@@ -155,7 +145,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		}
 	}()
 
-	err := app.SetRoot(rootFlex, true).Run()
+	err = app.SetRoot(rootFlex, true).Run()
 	signal.Stop(sigs)
 	close(sigs)
 

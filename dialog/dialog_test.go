@@ -1,10 +1,11 @@
 package dialog
 
 import (
+	_ "embed"
+	"errors"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/gdamore/tcell/v2"
 )
@@ -35,150 +36,92 @@ func TestMapColor(t *testing.T) {
 	}
 }
 
-func TestShowMenu(t *testing.T) {
-	s := tcell.NewSimulationScreen("UTF-8")
-	if err := s.Init(); err != nil {
-		t.Fatalf("Failed to init simulation screen: %v", err)
+// scriptedScreen queues input after tview initializes this invocation's screen.
+// No process stream replacement, real terminal, or scheduling delay is needed.
+type scriptedScreen struct {
+	tcell.SimulationScreen
+	events []*tcell.EventKey
+}
+
+func (s *scriptedScreen) Init() error {
+	if err := s.SimulationScreen.Init(); err != nil {
+		return err
 	}
-	// Inject the simulation screen into ShowMenu
-	testScreen = s
-	defer func() { testScreen = nil }()
-
-	// Because ShowMenu blocks, we need to inject key presses concurrently
-	go func() {
-		// Give the app a moment to start
-		time.Sleep(100 * time.Millisecond)
-
-		// Simulate pressing Enter to select the first item
-		s.InjectKey(tcell.KeyEnter, ' ', tcell.ModNone)
-	}()
-
-	// Call ShowMenu
-	// Options: "Option A", "Option B"
-	// StartIdx: 0
-	// DefaultIdx: 0
-	// Theme: ""
-	idx, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, nil, 0, 0, "", "dev")
-	if err != nil {
-		t.Fatalf("ShowMenu returned error: %v", err)
+	for _, event := range s.events {
+		s.PostEventWait(event)
 	}
+	return nil
+}
 
-	if idx != 0 {
-		t.Errorf("Expected index 0, got %d", idx)
+//go:embed testdata/menu.dialogrc
+var menuTheme string
+
+func TestIndependentMenus(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		defaultIndex int
+		keys         []tcell.Key
+		details      bool
+		theme        bool
+		want         int
+		cancelled    bool
+	}{
+		{name: "first selection", keys: []tcell.Key{tcell.KeyEnter}},
+		{name: "remembered selection", defaultIndex: 1, keys: []tcell.Key{tcell.KeyEnter}, want: 1},
+		{name: "cancel", keys: []tcell.Key{tcell.KeyEscape}, want: -1, cancelled: true},
+		{name: "theme", keys: []tcell.Key{tcell.KeyEnter}, theme: true},
+		{name: "details then selection", keys: []tcell.Key{tcell.KeyRune, tcell.KeyEnter, tcell.KeyEnter}, details: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			screen := &scriptedScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
+			for _, key := range tc.keys {
+				var runeKey rune
+				if key == tcell.KeyRune {
+					runeKey = '?'
+				}
+				screen.events = append(screen.events, tcell.NewEventKey(key, runeKey, tcell.ModNone))
+			}
+			opts := []any{ScreenOption{Screen: screen}}
+			if tc.theme {
+				theme, err := ParseDialogRCReader(strings.NewReader(menuTheme))
+				if err != nil {
+					t.Fatal(err)
+				}
+				opts = append(opts, ThemeOption{Theme: theme})
+			}
+			var details []string
+			if tc.details {
+				details = []string{"Detail A", "Detail B"}
+			}
+			got, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, details, 0, tc.defaultIndex, "", "dev", opts...)
+			if got != tc.want || (err != nil) != tc.cancelled {
+				t.Fatalf("selection=%d error=%v; want index=%d cancelled=%v", got, err, tc.want, tc.cancelled)
+			}
+		})
 	}
 }
 
-func TestShowMenuWithTheme(t *testing.T) {
-	s := tcell.NewSimulationScreen("UTF-8")
-	if err := s.Init(); err != nil {
-		t.Fatalf("Failed to init simulation screen: %v", err)
+func TestDialogOptionsAndThemeFailures(t *testing.T) {
+	first := &DialogRC{Strings: map[string]string{"title": "first"}}
+	last := &DialogRC{Strings: map[string]string{"title": "last"}}
+	_, theme, err := newDialog("unopened-theme", []any{ThemeOption{Theme: first}, ThemeOption{Theme: last}})
+	if err != nil || theme != last {
+		t.Fatalf("theme=%v error=%v", theme, err)
 	}
-	testScreen = s
-	defer func() { testScreen = nil }()
-
-	// Create a temporary theme file
-	tmpDir := t.TempDir()
-	themeFile := filepath.Join(tmpDir, "test.dialogrc")
-	themeContent := `
-screen_color = (YELLOW,BLACK,ON)
-item_color = (RED,BLACK,OFF)
-item_selected_color = (GREEN,BLACK,ON)
-`
-	if err := os.WriteFile(themeFile, []byte(themeContent), 0644); err != nil {
-		t.Fatalf("Failed to write temp theme: %v", err)
+	if _, _, err := newDialog("", []any{true}); err == nil {
+		t.Fatal("expected unsupported option error")
 	}
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		s.InjectKey(tcell.KeyEnter, ' ', tcell.ModNone)
-	}()
-
-	idx, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, nil, 0, 0, themeFile, "dev")
-	if err != nil {
-		t.Fatalf("ShowMenu returned error: %v", err)
-	}
-
-	if idx != 0 {
-		t.Errorf("Expected index 0, got %d", idx)
+	if _, err := ShowMenu("", nil, nil, 0, 0, "missing-theme", ""); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("theme error=%v", err)
 	}
 }
 
-func TestShowMenuDefaultSelection(t *testing.T) {
-	s := tcell.NewSimulationScreen("UTF-8")
-	if err := s.Init(); err != nil {
-		t.Fatalf("Failed to init simulation screen: %v", err)
-	}
-	testScreen = s
-	defer func() { testScreen = nil }()
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		// We expect the second item (index 1) to be selected by default.
-		// So hitting Enter immediately should return 1.
-		s.InjectKey(tcell.KeyEnter, ' ', tcell.ModNone)
-	}()
-
-	// DefaultIdx: 1
-	idx, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, nil, 0, 1, "", "dev")
-	if err != nil {
-		t.Fatalf("ShowMenu returned error: %v", err)
-	}
-
-	if idx != 1 {
-		t.Errorf("Expected index 1 (default selection), got %d", idx)
-	}
-}
-
-func TestShowMenuCancel(t *testing.T) {
-	s := tcell.NewSimulationScreen("UTF-8")
-	if err := s.Init(); err != nil {
-		t.Fatalf("Failed to init simulation screen: %v", err)
-	}
-	testScreen = s
-	defer func() { testScreen = nil }()
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		s.InjectKey(tcell.KeyEscape, ' ', tcell.ModNone)
-	}()
-
-	_, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, nil, 0, 0, "", "dev")
-	if err == nil {
-		t.Fatal("Expected error for cancelled menu, got nil")
-	}
-	if err.Error() != "cancelled" {
-		t.Errorf("Expected 'cancelled' error, got '%v'", err)
-	}
-}
-
-func TestShowMenuDetailsModal(t *testing.T) {
-	s := tcell.NewSimulationScreen("UTF-8")
-	if err := s.Init(); err != nil {
-		t.Fatalf("Failed to init simulation screen: %v", err)
-	}
-	testScreen = s
-	defer func() { testScreen = nil }()
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		// Press '?' to show modal
-		s.InjectKey(tcell.KeyRune, '?', tcell.ModNone)
-
-		time.Sleep(100 * time.Millisecond)
-		// Press 'Enter' to close modal
-		s.InjectKey(tcell.KeyEnter, ' ', tcell.ModNone)
-
-		time.Sleep(100 * time.Millisecond)
-		// Press 'Enter' again to select the item and exit
-		s.InjectKey(tcell.KeyEnter, ' ', tcell.ModNone)
-	}()
-
-	idx, err := ShowMenu("Test Menu", []string{"Option A", "Option B"}, []string{"Detail A", "Detail B"}, 0, 0, "", "dev")
-	if err != nil {
-		t.Fatalf("ShowMenu returned error: %v", err)
-	}
-
-	if idx != 0 {
-		t.Errorf("Expected index 0, got %d", idx)
+func TestLastScreenOptionWins(t *testing.T) {
+	unused := tcell.NewSimulationScreen("UTF-8")
+	last := &scriptedScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), events: []*tcell.EventKey{tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone)}}
+	got, err := ShowMenu("", []string{"Selected"}, nil, 0, 0, "unopened-theme", "", ScreenOption{Screen: unused}, ScreenOption{Screen: last}, ThemeOption{})
+	if err != nil || got != 0 {
+		t.Fatalf("selection=%d error=%v", got, err)
 	}
 }

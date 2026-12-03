@@ -3,6 +3,7 @@ package dialog
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -25,20 +26,23 @@ type Attribute struct {
 
 // ParseDialogRC reads and parses a dialogrc file.
 func ParseDialogRC(path string) (*DialogRC, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return ParseDialogRCReader(file)
+}
+
+// ParseDialogRCReader parses a theme from an already acquired stream.
+func ParseDialogRCReader(reader io.Reader) (*DialogRC, error) {
 	rc := &DialogRC{
 		Attributes: make(map[string]Attribute),
 		Strings:    make(map[string]string),
 		Numbers:    make(map[string]int),
 		Booleans:   make(map[string]bool),
 	}
-
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(reader)
 	lineNum := 0
 	for scanner.Scan() {
 		lineNum++

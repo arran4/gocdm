@@ -74,6 +74,7 @@ type RootCmd struct {
 	Stdin         io.Reader
 	Stdout        io.Writer
 	Stderr        io.Writer
+	action        cli.SessionAction
 	configPath    string
 	rcfile        string
 	mode          string
@@ -115,7 +116,8 @@ type CommandIO struct {
 }
 
 type RootOptions struct {
-	IO CommandIO
+	IO     CommandIO
+	action cli.SessionAction
 }
 
 func (c *RootCmd) Usage() {
@@ -144,9 +146,15 @@ type UsageDataRootCmd struct {
 }
 
 // NewRoot retains the default no-options constructor contract. Call
-// NewRootWithOptions when supplying invocation streams or options.
+// NewRootWithOptions when supplying invocation streams or options, or
+// NewRootWithContext when the application owns typed root context.
 func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 	return NewRootWithOptions(name, version, commit, date, RootOptions{})
+}
+func NewRootWithContext(name, version, commit, date string, action cli.SessionAction) (*RootCmd, error) {
+	return NewRootWithOptions(name, version, commit, date, RootOptions{
+		action: action,
+	})
 }
 
 func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error) {
@@ -159,6 +167,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		Stdin:    opts.IO.Stdin,
 		Stdout:   opts.IO.Stdout,
 		Stderr:   opts.IO.Stderr,
+		action:   opts.action,
 	}
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
@@ -181,7 +190,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 
 	c.CommandAction = func(c *RootCmd) error {
 
-		err := cli.Select(c.configPath, c.rcfile, c.mode, c.login, c.tuiLogin, c.pamService, c.dryRun, c.forceMenu, c.debugEnv, c.seen)
+		err := cli.Select(c.action, c.configPath, c.rcfile, c.mode, c.login, c.tuiLogin, c.pamService, c.dryRun, c.forceMenu, c.debugEnv, c.seen)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {

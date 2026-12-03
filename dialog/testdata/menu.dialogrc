@@ -1,0 +1,3 @@
+screen_color = (YELLOW,BLACK,ON)
+item_color = (RED,BLACK,OFF)
+item_selected_color = (GREEN,BLACK,ON)
