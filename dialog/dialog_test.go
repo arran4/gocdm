@@ -48,7 +48,9 @@ func (s *scriptedScreen) Init() error {
 		return err
 	}
 	for _, event := range s.events {
-		s.PostEventWait(event)
+		if err := s.PostEvent(event); err != nil {
+			return err
+		}
 	}
 	return nil
 }
