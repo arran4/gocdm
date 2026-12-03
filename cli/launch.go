@@ -16,7 +16,7 @@ import (
 )
 
 type LaunchPlan struct {
-	Kind       string
+	Kind       session.Kind
 	Binary     string
 	Args       []string
 	ShellEnv   string
@@ -57,7 +57,10 @@ func planSessionLaunch(request Selection, mode OperatingMode, chosen SessionChoi
 
 func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen SessionChoice, streams Streams) (LaunchPlan, error) {
 	selected, cfg := chosen.Session, chosen.Config
-	plan := LaunchPlan{Kind: normalizeSessionType(selected.Type)}
+	plan := LaunchPlan{Kind: selected.Type}
+	if _, err := plan.Kind.XDGType(); err != nil {
+		return plan, err
+	}
 	switch plan.Kind {
 	case "C":
 		parts, err := config.SplitCommand(selected.Exec)
@@ -166,8 +169,8 @@ type sessionEnvironment struct {
 }
 
 type sessionPersistence struct {
-	save              func(string, string, int) error
-	saveAuthenticated func(*config.AccountInfo, string) error
+	save              func(string, config.State, int) error
+	saveAuthenticated func(*config.AccountInfo, config.State) error
 	uid               int
 }
 
@@ -191,7 +194,7 @@ type sessionExecutor struct {
 func newSessionExecutor() sessionExecutor {
 	return sessionExecutor{
 		environment: sessionEnvironment{base: os.Environ(), pid: os.Getpid(), pamEnvFile: "/etc/security/pam_env.conf", directory: resolveSessionCwd, currentVT: detectCurrentVT},
-		state:       sessionPersistence{save: config.SafeSaveStateAt, saveAuthenticated: saveStateAsUser, uid: os.Geteuid()},
+		state:       sessionPersistence{save: config.SafeSaveSelectionAt, saveAuthenticated: saveStateAsUser, uid: os.Geteuid()},
 		programs:    programLauncher{exec: ExecProgram, supervise: runSupervisedSession, launchX: x11.LaunchXSessionWithOptions, lookPath: exec.LookPath, switchVT: x11.SwitchVT},
 		prepareTTY:  prepareTTYForAccount,
 	}
@@ -264,19 +267,23 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 		if restoreTTY != nil {
 			defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restoreTTY()) }()
 		}
-		if err := executor.state.saveAuthenticated(account, chosen.Session.Name); err != nil {
+		if err := executor.state.saveAuthenticated(account, config.State{LastSession: chosen.Session.Name, LastSessionID: chosen.Session.Key()}); err != nil {
 			if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
 				return fmt.Errorf("write state warning: %w", outputErr)
 			}
 		}
 	} else {
 		desktop, currentDesktop := ResolveDesktopMetadata(chosen.Session)
-		environment = config.BuildUserSessionEnv(config.UserEnvOptions{
+		var err error
+		environment, err = config.BuildUserSessionEnv(config.UserEnvOptions{
 			BaseEnv: executor.environment.base, SessionType: plan.Kind, SessionName: chosen.Session.Name,
 			DesktopSession: desktop, CurrentDesktop: currentDesktop, SpawnPID: executor.environment.pid,
 		})
+		if err != nil {
+			return err
+		}
 		if chosen.Home != "" {
-			if err := executor.state.save(chosen.Home, chosen.Session.Name, executor.state.uid); err != nil {
+			if err := executor.state.save(chosen.Home, config.State{LastSession: chosen.Session.Name, LastSessionID: chosen.Session.Key()}, executor.state.uid); err != nil {
 				if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
 					return fmt.Errorf("write state warning: %w", outputErr)
 				}

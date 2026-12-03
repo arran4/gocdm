@@ -475,9 +475,9 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	mockEnvFiles(t, scenario)
 	mockUnsupported(t, scenario)
 
-	scenario.executor.state.save = func(home, lastSession string, expectedUID int) error { return nil }
+	scenario.executor.state.save = func(home string, selection config.State, expectedUID int) error { return nil }
 	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error { return nil }
 
 	for _, k := range []string{
 		"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT",

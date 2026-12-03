@@ -201,8 +201,8 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
-		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
+		return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
 	}
 
 	t.Run("delivers notices once sets PAM VT metadata and cleans up on non-zero child exit", func(t *testing.T) {
@@ -368,7 +368,7 @@ func TestRunInternalSaveStateRefusesRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires a real root subprocess; no privilege-check seam")
 	}
-	err := saveInternalState(t.TempDir(), "test-session", "1001")
+	err := saveInternalState(t.TempDir(), "test-session", "", "1001")
 	if err == nil || !strings.Contains(err.Error(), "refusing internal state write as root") {
 		t.Fatalf("expected kernel-enforced refusal: %v", err)
 	}
@@ -386,6 +386,7 @@ func TestCompiledInternalSaveStateHelper(t *testing.T) {
 		"GOCDM_INTERNAL_SAVE_STATE=1",
 		"GOCDM_STATE_HOME=" + tmpHome,
 		"GOCDM_STATE_SESSION=zsh",
+		"GOCDM_STATE_SESSION_ID=shell:v1:C:/bin/zsh",
 		fmt.Sprintf("GOCDM_STATE_UID=%d", os.Geteuid()),
 	}
 	out, err := cmd.CombinedOutput()
@@ -393,7 +394,7 @@ func TestCompiledInternalSaveStateHelper(t *testing.T) {
 		t.Fatalf("internal save-state helper failed: %v\n%s", err, string(out))
 	}
 	state, err := config.LoadStateForUser(tmpHome, os.Geteuid())
-	if err != nil || state.LastSession != "zsh" {
+	if err != nil || state.LastSession != "zsh" || state.LastSessionID != "shell:v1:C:/bin/zsh" || state.Version != 1 {
 		t.Fatalf("expected saved state 'zsh', got (%+v, %v)", state, err)
 	}
 }

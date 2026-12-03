@@ -345,7 +345,7 @@ func TestBuildGettySessionEnvTrustBoundary(t *testing.T) {
 }
 
 func TestBuildUserSessionEnv(t *testing.T) {
-	env := BuildUserSessionEnv(UserEnvOptions{
+	env, err := BuildUserSessionEnv(UserEnvOptions{
 		BaseEnv:        []string{"USER=alice", "CUSTOM_VAR=kept"},
 		SessionType:    "X",
 		SessionName:    "Xfce Session",
@@ -353,6 +353,9 @@ func TestBuildUserSessionEnv(t *testing.T) {
 		CurrentDesktop: "XFCE:GTK",
 		SpawnPID:       99,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	envMap := EnvSliceToMap(env)
 	if envMap["CUSTOM_VAR"] != "kept" {
 		t.Fatalf("expected inherited user variable kept, got %q", envMap["CUSTOM_VAR"])

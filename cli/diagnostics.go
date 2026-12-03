@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/session"
 )
 
 type environmentDiagnostic struct {
@@ -35,7 +36,7 @@ type sessionDiagnostics struct {
 // No environment values or unrecognized names are rendered, including values
 // under familiar names. Syntax is a shape check, not authorization or proof that
 // a runtime directory or D-Bus session is actually usable.
-func writeSessionDiagnostics(output io.Writer, mode OperatingMode, kind string, account *config.AccountInfo, environment []string) error {
+func writeSessionDiagnostics(output io.Writer, mode OperatingMode, kind session.Kind, account *config.AccountInfo, environment []string) error {
 	diagnostic := sessionDiagnostics{Mode: "unknown", Kind: "unknown", Environment: make(map[string]environmentDiagnostic)}
 	if mode == ModeGettyLogin || mode == ModeUserSession {
 		diagnostic.Mode = string(mode)

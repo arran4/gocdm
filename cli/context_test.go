@@ -160,9 +160,9 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	scenario.planner.lookPath = func(file string) (string, error) { return file, nil }
 
 	var savedHome, savedSession string
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
 		savedHome = acct.HomeDir
-		savedSession = lastSession
+		savedSession = selection.LastSession
 		if acct.UID != uid {
 			return fmt.Errorf("expectedUID=%d want %d", acct.UID, uid)
 		}
@@ -243,7 +243,7 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 			return nil
 		}, "", nil
 	}
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
 		events = append(events, "save_state_as_user")
 		return nil
 	}
@@ -308,7 +308,7 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 		return "alice", "pw", authFunc("alice", "pw")
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
 		return os.ErrNotExist
 	}
 

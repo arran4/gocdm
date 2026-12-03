@@ -104,12 +104,12 @@ func TestDiscoverSessions(t *testing.T) {
 	}
 
 	// Verify specific sessions presence
-	found := make(map[string]string) // Name -> Type
+	found := make(map[string]Kind) // Name -> Type
 	for _, s := range sessions {
 		found[s.Name] = s.Type
 	}
 
-	expectations := map[string]string{
+	expectations := map[string]Kind{
 		"Custom X Session (.xinitrc)": "X",
 		"User Wayland":                "W",
 		"legacy_x11":                  "X",

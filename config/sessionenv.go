@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"github.com/arran4/gocdm/session"
 	"os"
 	"regexp"
 	"sort"
@@ -37,7 +38,7 @@ type GettyEnvOptions struct {
 	Account        *AccountInfo
 	PamEnvFile     string
 	PamSessionEnv  []string
-	SessionType    string // "W", "X", or "C"
+	SessionType    session.Kind
 	SessionName    string
 	DesktopSession string
 	CurrentDesktop string
@@ -48,7 +49,7 @@ type GettyEnvOptions struct {
 // UserEnvOptions configures environment updates in already-authenticated user session mode.
 type UserEnvOptions struct {
 	BaseEnv        []string
-	SessionType    string // "W", "X", or "C"
+	SessionType    session.Kind
 	SessionName    string
 	DesktopSession string
 	CurrentDesktop string
@@ -114,7 +115,9 @@ func BuildGettySessionEnv(opts GettyEnvOptions) ([]string, error) {
 		envMap["SHELL"] = shell
 	}
 
-	applySessionTypeEnv(envMap, opts.SessionType, opts.SessionName, opts.DesktopSession, opts.CurrentDesktop)
+	if err := applySessionTypeEnv(envMap, opts.SessionType, opts.SessionName, opts.DesktopSession, opts.CurrentDesktop); err != nil {
+		return nil, err
+	}
 
 	pwd := opts.WorkingDir
 	if pwd == "" {
@@ -132,13 +135,15 @@ func BuildGettySessionEnv(opts GettyEnvOptions) ([]string, error) {
 }
 
 // BuildUserSessionEnv enriches an already-authenticated user environment with session metadata.
-func BuildUserSessionEnv(opts UserEnvOptions) []string {
+func BuildUserSessionEnv(opts UserEnvOptions) ([]string, error) {
 	envMap := EnvSliceToMap(opts.BaseEnv)
-	applySessionTypeEnv(envMap, opts.SessionType, opts.SessionName, opts.DesktopSession, opts.CurrentDesktop)
+	if err := applySessionTypeEnv(envMap, opts.SessionType, opts.SessionName, opts.DesktopSession, opts.CurrentDesktop); err != nil {
+		return nil, err
+	}
 	if opts.SpawnPID > 0 {
 		envMap["GOCDM_SPAWN"] = strconv.Itoa(opts.SpawnPID)
 	}
-	return EnvMapToSlice(envMap)
+	return EnvMapToSlice(envMap), nil
 }
 
 // SetEnvValue returns a copy of env with key set to value.
@@ -148,21 +153,17 @@ func SetEnvValue(env []string, key, value string) []string {
 	return EnvMapToSlice(envMap)
 }
 
-func applySessionTypeEnv(envMap map[string]string, sessionType, sessionName, desktopSession, currentDesktop string) {
-	stype := strings.ToUpper(strings.TrimSpace(sessionType))
-	switch {
-	case strings.HasPrefix(stype, "W"):
-		envMap["XDG_SESSION_TYPE"] = "wayland"
-		envMap["XDG_SESSION_CLASS"] = "user"
-		setDesktopEnvVars(envMap, sessionName, desktopSession, currentDesktop)
-	case strings.HasPrefix(stype, "X"):
-		envMap["XDG_SESSION_TYPE"] = "x11"
-		envMap["XDG_SESSION_CLASS"] = "user"
-		setDesktopEnvVars(envMap, sessionName, desktopSession, currentDesktop)
-	case strings.HasPrefix(stype, "C"):
-		envMap["XDG_SESSION_TYPE"] = "tty"
-		envMap["XDG_SESSION_CLASS"] = "user"
+func applySessionTypeEnv(envMap map[string]string, kind session.Kind, sessionName, desktopSession, currentDesktop string) error {
+	xdgType, err := kind.XDGType()
+	if err != nil {
+		return err
 	}
+	envMap["XDG_SESSION_TYPE"] = xdgType
+	envMap["XDG_SESSION_CLASS"] = "user"
+	if kind == session.X11 || kind == session.Wayland {
+		setDesktopEnvVars(envMap, sessionName, desktopSession, currentDesktop)
+	}
+	return nil
 }
 
 func setDesktopEnvVars(envMap map[string]string, sessionName, desktopSession, currentDesktop string) {

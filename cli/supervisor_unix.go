@@ -207,12 +207,12 @@ func runSupervisedSessionWithSignals(spec SupervisedSessionSpec, testSigs <-chan
 	return 1, waitErr
 }
 
-func saveStateAsUser(acct *config.AccountInfo, lastSession string) error {
+func saveStateAsUser(acct *config.AccountInfo, selection config.State) error {
 	if acct == nil {
 		return fmt.Errorf("account info is required to save state")
 	}
 	if os.Geteuid() != 0 || acct.UID == 0 {
-		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
+		return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
 	}
 
 	cred, err := accountCredential(acct)
@@ -227,7 +227,8 @@ func saveStateAsUser(acct *config.AccountInfo, lastSession string) error {
 	cmd.Env = []string{
 		"GOCDM_INTERNAL_SAVE_STATE=1",
 		"GOCDM_STATE_HOME=" + acct.HomeDir,
-		"GOCDM_STATE_SESSION=" + lastSession,
+		"GOCDM_STATE_SESSION=" + selection.LastSession,
+		"GOCDM_STATE_SESSION_ID=" + string(selection.LastSessionID),
 		"GOCDM_STATE_UID=" + strconv.Itoa(acct.UID),
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{

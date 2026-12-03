@@ -1,0 +1,3 @@
+[Desktop Entry]
+Name=Quoted spacing
+Exec=run-command "two  spaces" %U
