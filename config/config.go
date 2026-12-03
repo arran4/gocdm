@@ -3,6 +3,8 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"github.com/arran4/gocdm/internal/commandline"
+	"github.com/arran4/gocdm/session"
 	"io"
 	"strconv"
 	"strings"
@@ -102,6 +104,13 @@ func validateSessionLists(cfg *Config) error {
 	if len(cfg.FlagList) > 0 && len(cfg.FlagList) != len(cfg.BinList) {
 		return fmt.Errorf("flaglist length %d does not match binlist length %d", len(cfg.FlagList), len(cfg.BinList))
 	}
+	for i, raw := range cfg.FlagList {
+		kind, err := session.ParseKind(raw)
+		if err != nil {
+			return fmt.Errorf("flaglist entry %d: %w", i+1, err)
+		}
+		cfg.FlagList[i] = string(kind)
+	}
 	return nil
 }
 
@@ -122,55 +131,7 @@ func SplitCommand(s string) ([]string, error) {
 	return shellSplit(s)
 }
 
-func shellSplit(s string) ([]string, error) {
-	var out []string
-	var cur strings.Builder
-	inSingle := false
-	inDouble := false
-	escaped := false
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
-		}
-	}
-	for _, r := range s {
-		if escaped {
-			cur.WriteRune(r)
-			escaped = false
-			continue
-		}
-		switch r {
-		case '\\':
-			escaped = true
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			} else {
-				cur.WriteRune(r)
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			} else {
-				cur.WriteRune(r)
-			}
-		case ' ', '\t':
-			if inSingle || inDouble {
-				cur.WriteRune(r)
-			} else {
-				flush()
-			}
-		default:
-			cur.WriteRune(r)
-		}
-	}
-	if escaped || inSingle || inDouble {
-		return nil, fmt.Errorf("unterminated quote or escape in array")
-	}
-	flush()
-	return out, nil
-}
+func shellSplit(s string) ([]string, error) { return commandline.Split(s) }
 
 func trimShellQuotes(v string) string {
 	v = strings.TrimSpace(v)

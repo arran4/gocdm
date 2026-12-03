@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/user"
 	"strconv"
-	"strings"
 
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/cmd"
@@ -17,7 +16,7 @@ import (
 
 var Version = "dev"
 
-func saveInternalState(home, sessionName, uidText string) error {
+func saveInternalState(home, sessionName, sessionID, uidText string) error {
 	if os.Geteuid() == 0 {
 		return fmt.Errorf("refusing internal state write as root")
 	}
@@ -25,7 +24,7 @@ func saveInternalState(home, sessionName, uidText string) error {
 	if err != nil || uid <= 0 {
 		return fmt.Errorf("invalid internal state uid %q", uidText)
 	}
-	if err := config.SafeSaveStateAt(home, sessionName, uid); err != nil {
+	if err := config.SafeSaveSelectionAt(home, config.State{LastSession: sessionName, LastSessionID: session.ID(sessionID)}, uid); err != nil {
 		return fmt.Errorf("failed to save state: %w", err)
 	}
 	return nil
@@ -153,16 +152,16 @@ func joinSessionCleanup(result error, operation string, cleanup error) error {
 	return errors.Join(result, cleanup)
 }
 
-func setPAMSessionMetadata(loginSession auth.LoginSession, stype, desktopSession, currentDesktop, vt string) error {
+func setPAMSessionMetadata(loginSession auth.LoginSession, stype session.Kind, desktopSession, currentDesktop, vt string) error {
 	if loginSession == nil {
 		return nil
 	}
-	sessionType := map[string]string{"W": "wayland", "X": "x11", "C": "tty"}[stype]
-	if sessionType == "" {
-		return fmt.Errorf("unknown session type %q", stype)
+	sessionType, err := stype.XDGType()
+	if err != nil {
+		return err
 	}
 	values := [][2]string{{"XDG_SESSION_TYPE", sessionType}, {"XDG_SESSION_CLASS", "user"}}
-	if stype == "W" || stype == "X" {
+	if stype == session.Wayland || stype == session.X11 {
 		values = append(values, [2]string{"XDG_SESSION_DESKTOP", desktopSession}, [2]string{"XDG_CURRENT_DESKTOP", currentDesktop})
 	}
 	if vt != "" {
@@ -212,6 +211,7 @@ func resolveSessions(cfg *config.Config, homeDir string, discover func(string) (
 	}
 
 	sessions := make([]session.Session, 0, len(cfg.BinList))
+	seen := make(map[session.ID]bool)
 	for i := 0; i < len(cfg.BinList); i++ {
 		name := cfg.BinList[i]
 		if i < len(cfg.NameList) {
@@ -221,28 +221,26 @@ func resolveSessions(cfg *config.Config, homeDir string, discover func(string) (
 		if i < len(cfg.FlagList) {
 			sType = cfg.FlagList[i]
 		}
+		kind, err := session.ParseKind(sType)
+		if err != nil {
+			return nil, fmt.Errorf("configured session %d: %w", i+1, err)
+		}
+		key, err := session.ConfiguredID(kind, cfg.BinList[i])
+		if err != nil {
+			return nil, fmt.Errorf("configured session %d: %w", i+1, err)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		sessions = append(sessions, session.Session{
+			ID:   key,
 			Name: name,
 			Exec: cfg.BinList[i],
-			Type: sType,
+			Type: kind,
 		})
 	}
 	return sessions, nil
-}
-
-func normalizeSessionType(raw string) string {
-	flagVal := strings.ToUpper(raw)
-	// gocdm script: [Cc] -> Console, [Xx] -> X, [Ww] -> Wayland.
-	if strings.HasPrefix(flagVal, "C") {
-		return "C"
-	}
-	if strings.HasPrefix(flagVal, "W") {
-		return "W"
-	}
-	if strings.HasPrefix(flagVal, "X") {
-		return "X"
-	}
-	return flagVal
 }
 
 func resolveSessionDirectory(homeDir string, chdir func(string) error, notices io.Writer) (string, error) {

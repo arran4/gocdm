@@ -627,7 +627,7 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 			return "alice", "pw", authFunc("alice", "pw")
 		}
 		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/zsh", nil }
-		scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
+		scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error { return nil }
 
 		var gotSpec SupervisedSessionSpec
 		scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {

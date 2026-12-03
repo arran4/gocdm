@@ -242,8 +242,8 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
 		return "alice", "pw", nil
 	}
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
-		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
+		return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
 	}
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
 	t.Setenv("LD_PRELOAD", "/tmp/evil.so")
@@ -459,8 +459,8 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		}
 		return origStat(p)
 	}
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
-		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
+		return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
 	}
 
 	t.Run("getty X11 preserves quoted args sets DesktopNames skips ck-launch-session with logind and cleans up", func(t *testing.T) {

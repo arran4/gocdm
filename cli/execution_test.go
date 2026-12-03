@@ -22,7 +22,7 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 			account := &config.AccountInfo{Username: "canonical-user", HomeDir: "/home/target", UID: 1001, GID: 1002, Shell: "/bin/test-shell"}
 			executor := sessionExecutor{
 				environment: sessionEnvironment{pid: 99, directory: func(home string, _ io.Writer) (string, error) { return home, nil }, currentVT: func() string { return "2" }},
-				state: sessionPersistence{saveAuthenticated: func(*config.AccountInfo, string) error {
+				state: sessionPersistence{saveAuthenticated: func(*config.AccountInfo, config.State) error {
 					events = append(events, "save")
 					if scenario == "state-warning-failure" {
 						return failure

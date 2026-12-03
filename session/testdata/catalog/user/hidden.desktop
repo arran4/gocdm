@@ -1,0 +1,4 @@
+[Desktop Entry]
+Name=Hidden user entry
+Exec=run-hidden
+Hidden=true

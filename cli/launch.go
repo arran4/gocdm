@@ -16,7 +16,7 @@ import (
 )
 
 type LaunchPlan struct {
-	Kind       string
+	Kind       session.Kind
 	Binary     string
 	Args       []string
 	ShellEnv   string
@@ -57,9 +57,12 @@ func planSessionLaunch(request Selection, mode OperatingMode, chosen SessionChoi
 
 func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen SessionChoice, streams Streams) (LaunchPlan, error) {
 	selected, cfg := chosen.Session, chosen.Config
-	plan := LaunchPlan{Kind: normalizeSessionType(selected.Type)}
+	plan := LaunchPlan{Kind: selected.Type}
+	if _, err := plan.Kind.XDGType(); err != nil {
+		return plan, err
+	}
 	switch plan.Kind {
-	case "C":
+	case session.Console:
 		parts, err := config.SplitCommand(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid command: %w", err)
@@ -79,7 +82,7 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 			return plan, err
 		}
 		plan.Binary, plan.Args, plan.ShellEnv = console.Binary, console.Args, console.ShellEnv
-	case "W":
+	case session.Wayland:
 		parts, err := ParseGraphicalExec(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid Wayland session command: %w", err)
@@ -91,7 +94,7 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 				return plan, fmt.Errorf("Command not found: %s: %w", parts[0], err)
 			}
 		}
-	case "X":
+	case session.X11:
 		plan.ServerArgs = cfg.ServerArgs
 		if !planner.supportsX {
 			return plan, fmt.Errorf("X session launch is not supported on %s (support tier: %s)", planner.goos, planner.supportTier)
@@ -136,14 +139,14 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 func describeSessionLaunch(output io.Writer, plan LaunchPlan) error {
 	var err error
 	switch plan.Kind {
-	case "C":
+	case session.Console:
 		_, err = fmt.Fprintf(output, "Dry run: would execute console program: %s %v\n", plan.Args[0], plan.Args[1:])
 		if err == nil && plan.LoginArg0 != "" {
 			_, err = fmt.Fprintf(output, "Dry run: login shell argv[0]=%s\n", plan.LoginArg0)
 		}
-	case "W":
+	case session.Wayland:
 		_, err = fmt.Fprintf(output, "Dry run: would execute Wayland program: %s %v\n", plan.Args[0], plan.Args[1:])
-	case "X":
+	case session.X11:
 		if plan.ExistingX {
 			_, err = fmt.Fprintf(output, "Dry run: would switch to existing X session on display :%d VT%s\n", plan.Display, plan.VT)
 		} else {
@@ -166,8 +169,8 @@ type sessionEnvironment struct {
 }
 
 type sessionPersistence struct {
-	save              func(string, string, int) error
-	saveAuthenticated func(*config.AccountInfo, string) error
+	save              func(string, config.State, int) error
+	saveAuthenticated func(*config.AccountInfo, config.State) error
 	uid               int
 }
 
@@ -191,7 +194,7 @@ type sessionExecutor struct {
 func newSessionExecutor() sessionExecutor {
 	return sessionExecutor{
 		environment: sessionEnvironment{base: os.Environ(), pid: os.Getpid(), pamEnvFile: "/etc/security/pam_env.conf", directory: resolveSessionCwd, currentVT: detectCurrentVT},
-		state:       sessionPersistence{save: config.SafeSaveStateAt, saveAuthenticated: saveStateAsUser, uid: os.Geteuid()},
+		state:       sessionPersistence{save: config.SafeSaveSelectionAt, saveAuthenticated: saveStateAsUser, uid: os.Geteuid()},
 		programs:    programLauncher{exec: ExecProgram, supervise: runSupervisedSession, launchX: x11.LaunchXSessionWithOptions, lookPath: exec.LookPath, switchVT: x11.SwitchVT},
 		prepareTTY:  prepareTTYForAccount,
 	}
@@ -264,19 +267,23 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 		if restoreTTY != nil {
 			defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restoreTTY()) }()
 		}
-		if err := executor.state.saveAuthenticated(account, chosen.Session.Name); err != nil {
+		if err := executor.state.saveAuthenticated(account, config.State{LastSession: chosen.Session.Name, LastSessionID: chosen.Session.Key()}); err != nil {
 			if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
 				return fmt.Errorf("write state warning: %w", outputErr)
 			}
 		}
 	} else {
 		desktop, currentDesktop := ResolveDesktopMetadata(chosen.Session)
-		environment = config.BuildUserSessionEnv(config.UserEnvOptions{
+		var err error
+		environment, err = config.BuildUserSessionEnv(config.UserEnvOptions{
 			BaseEnv: executor.environment.base, SessionType: plan.Kind, SessionName: chosen.Session.Name,
 			DesktopSession: desktop, CurrentDesktop: currentDesktop, SpawnPID: executor.environment.pid,
 		})
+		if err != nil {
+			return err
+		}
 		if chosen.Home != "" {
-			if err := executor.state.save(chosen.Home, chosen.Session.Name, executor.state.uid); err != nil {
+			if err := executor.state.save(chosen.Home, config.State{LastSession: chosen.Session.Name, LastSessionID: chosen.Session.Key()}, executor.state.uid); err != nil {
 				if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
 					return fmt.Errorf("write state warning: %w", outputErr)
 				}
@@ -288,7 +295,7 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 			return err
 		}
 	}
-	if plan.Kind == "X" {
+	if plan.Kind == session.X11 {
 		cfg := chosen.Config
 		consoleKit := resolveUseConsoleKit(cfg, environment, executor.programs.lookPath)
 		options := x11.LaunchOptions{

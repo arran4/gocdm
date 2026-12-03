@@ -27,7 +27,7 @@ func newSessionSelector() sessionSelector {
 		files: selectionFiles{home: os.UserHomeDir, loadUser: func(path string, account *config.AccountInfo) (*config.Config, error) {
 			return config.LoadConfigForUser(path, account.HomeDir, account.UID, os.Geteuid() == 0 && account.UID != 0)
 		}, loadState: config.LoadStateForUser},
-		discover: session.DiscoverSessions,
+
 		menu: func(title string, names, details []string, start, index int, theme, version string) (int, error) {
 			return dialog.ShowMenu(title, names, details, start, index, theme, version)
 		},
@@ -81,19 +81,22 @@ func (selector sessionSelector) choose(request Selection, mode OperatingMode, cf
 	if mode == ModeGettyLogin && config.ValidateHomeDir(home) != nil {
 		discoveryHome = ""
 	}
-	sessions, err := resolveSessions(cfg, discoveryHome, selector.discover)
+	discover := selector.discover
+	if discover == nil {
+		source := session.NewDiscoverer()
+		source.Notices = streams.Err
+		discover = source.Discover
+	}
+	sessions, err := resolveSessions(cfg, discoveryHome, discover)
 	if err != nil {
 		return SessionChoice{}, err
 	}
-	index := 0
+	index := session.PreferredIndex(sessions, state.LastSessionID, state.LastSession)
 	if len(sessions) != 1 || request.ForceMenu {
 		names, details := make([]string, len(sessions)), make([]string, len(sessions))
 		for i, session := range sessions {
 			names[i] = session.Name
 			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", session.Name, session.Exec, session.Type, session.Path)
-			if session.Name == state.LastSession {
-				index = i
-			}
 		}
 		index, err = selector.menu("Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
 		if err != nil {

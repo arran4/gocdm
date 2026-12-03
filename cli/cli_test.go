@@ -156,9 +156,9 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "")
 	t.Setenv("SSH_CLIENT", "")
 
-	scenario.executor.state.save = func(home, lastSession string, expectedUID int) error { return nil }
+	scenario.executor.state.save = func(home string, selection config.State, expectedUID int) error { return nil }
 	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error { return nil }
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error { return nil }
 	scenario.authentication.newAuthenticator = func(service string) auth.Authenticator { return mockAuthenticator{} }
 	scenario.authentication.prompt = func(in io.Reader, out io.Writer) (string, string, error) { return "demo", "secret", nil }
 	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {

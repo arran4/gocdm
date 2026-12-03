@@ -54,7 +54,7 @@ func InternalSaveState() (code int, handled bool) {
 	if os.Getenv("GOCDM_INTERNAL_SAVE_STATE") != "1" {
 		return 0, false
 	}
-	if err := saveInternalState(os.Getenv("GOCDM_STATE_HOME"), os.Getenv("GOCDM_STATE_SESSION"), os.Getenv("GOCDM_STATE_UID")); err != nil {
+	if err := saveInternalState(os.Getenv("GOCDM_STATE_HOME"), os.Getenv("GOCDM_STATE_SESSION"), os.Getenv("GOCDM_STATE_SESSION_ID"), os.Getenv("GOCDM_STATE_UID")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1, true
 	}

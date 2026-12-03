@@ -43,9 +43,9 @@ func runSupervisedSession(spec SupervisedSessionSpec) (int, error) {
 	return 1, err
 }
 
-func saveStateAsUser(acct *config.AccountInfo, lastSession string) error {
+func saveStateAsUser(acct *config.AccountInfo, selection config.State) error {
 	if acct == nil {
 		return nil
 	}
-	return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
+	return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
 }
