@@ -65,7 +65,6 @@ func (service authenticationServices) run(request Selection, cfg *config.Config,
 			}
 			username = prompted
 			err = authenticate(username, password)
-			password = ""
 			if err == nil {
 				break
 			}

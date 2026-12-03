@@ -51,7 +51,9 @@ func (selector sessionSelector) choose(request Selection, mode OperatingMode, cf
 		if config.ValidateHomeDir(home) == nil {
 			loaded, err := selector.files.loadState(home, account.UID)
 			if err != nil {
-				fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err)
+				if _, outputErr := fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err); outputErr != nil {
+					return SessionChoice{}, fmt.Errorf("write selection warning: %w", outputErr)
+				}
 			} else {
 				state = loaded
 			}
@@ -60,12 +62,16 @@ func (selector sessionSelector) choose(request Selection, mode OperatingMode, cf
 		var err error
 		home, err = selector.files.home()
 		if err != nil {
-			fmt.Fprintf(streams.Err, "Warning: cannot determine user home: %v\n", err)
+			if _, outputErr := fmt.Fprintf(streams.Err, "Warning: cannot determine user home: %v\n", err); outputErr != nil {
+				return SessionChoice{}, fmt.Errorf("write selection warning: %w", outputErr)
+			}
 		}
 		if home != "" {
 			loaded, err := selector.files.loadState(home, -1)
 			if err != nil {
-				fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err)
+				if _, outputErr := fmt.Fprintf(streams.Err, "Warning: failed to load saved session state: %v\n", err); outputErr != nil {
+					return SessionChoice{}, fmt.Errorf("write selection warning: %w", outputErr)
+				}
 			} else {
 				state = loaded
 			}

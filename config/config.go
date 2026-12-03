@@ -2,17 +2,14 @@ package config
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// SystemConfigPath is the system-wide fallback configuration path. Exposed for testing.
-var SystemConfigPath = "/etc/cdmrc"
+// SystemConfigPath is the immutable system-wide fallback configuration path.
+const SystemConfigPath = "/etc/cdmrc"
 
 type Config struct {
 	DialogRC           string
@@ -29,121 +26,6 @@ type Config struct {
 	NameList           []string
 	FlagList           []string
 	ServerArgs         []string
-}
-
-func DiscoverConfigPath() string {
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".cdmrc")
-	if _, err := os.Stat(p); err == nil {
-		return p
-	}
-
-	xdgConfig := os.Getenv("XDG_CONFIG_HOME")
-	if xdgConfig == "" {
-		xdgConfig = filepath.Join(home, ".config")
-	}
-	p = filepath.Join(xdgConfig, "cdm", "cdmrc")
-	if _, err := os.Stat(p); err == nil {
-		return p
-	}
-
-	if SystemConfigPath != "" {
-		if _, err := os.Stat(SystemConfigPath); err == nil {
-			return SystemConfigPath
-		}
-	}
-
-	return ""
-}
-
-// LoadSystemConfig loads either an explicit config path or only the system-wide config
-// (without consulting the launcher process's HOME), returning DefaultConfig if absent.
-func LoadSystemConfig(explicitPath string) (*Config, error) {
-	if explicitPath != "" {
-		return LoadConfig(explicitPath)
-	}
-	if SystemConfigPath != "" {
-		if _, err := os.Stat(SystemConfigPath); err == nil {
-			return LoadConfig(SystemConfigPath)
-		}
-	}
-	return DefaultConfig(), nil
-}
-
-// LoadConfigForUser resolves configuration in the authenticated user's context,
-// falling back to LoadSystemConfig if no user config exists.
-func LoadConfigForUser(explicitPath, homeDir string, expectedUID int, privileged bool) (*Config, error) {
-	if explicitPath != "" {
-		return LoadConfig(explicitPath)
-	}
-
-	if homeDir != "" && ValidateHomeDir(homeDir) == nil {
-		if privileged {
-			candidates := []string{
-				".cdmrc",
-				filepath.Join(".config", "cdm", "cdmrc"),
-			}
-			for _, relPath := range candidates {
-				data, err := SafeReadUserFile(homeDir, relPath, expectedUID, false)
-				if err != nil {
-					if os.IsNotExist(err) {
-						continue
-					}
-					return nil, err
-				}
-				cfg := DefaultConfig()
-				if err := parseConfigReader(bytes.NewReader(data), cfg); err != nil {
-					return nil, err
-				}
-				if err := validateSessionLists(cfg); err != nil {
-					return nil, err
-				}
-				return cfg, nil
-			}
-		} else {
-			p := filepath.Join(homeDir, ".cdmrc")
-			if _, err := os.Stat(p); err == nil {
-				return LoadConfig(p)
-			}
-			xdgConfig := os.Getenv("XDG_CONFIG_HOME")
-			if xdgConfig == "" {
-				xdgConfig = filepath.Join(homeDir, ".config")
-			}
-			p = filepath.Join(xdgConfig, "cdm", "cdmrc")
-			if _, err := os.Stat(p); err == nil {
-				return LoadConfig(p)
-			}
-		}
-	}
-
-	return LoadSystemConfig("")
-}
-
-func LoadConfig(configPath string) (*Config, error) {
-	if configPath == "" {
-		configPath = DiscoverConfigPath()
-	}
-	if configPath == "" {
-		return DefaultConfig(), nil
-	}
-
-	cfg := DefaultConfig()
-	if err := parseConfigFile(configPath, cfg); err != nil {
-		return nil, err
-	}
-	if err := validateSessionLists(cfg); err != nil {
-		return nil, err
-	}
-	return cfg, nil
-}
-
-func parseConfigFile(path string, cfg *Config) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("open config: %w", err)
-	}
-	defer f.Close()
-	return parseConfigReader(f, cfg)
 }
 
 func parseConfigReader(r io.Reader, cfg *Config) error {

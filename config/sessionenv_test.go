@@ -19,7 +19,7 @@ func TestBuildSessionEnv(t *testing.T) {
 	}
 
 	pamEnvPath := filepath.Join(tmpDir, "pam_env.conf")
-	pamEnv := "XDG_SESSION_TYPE DEFAULT=tty\nEDITOR DEFAULT=vim\nGREETING OVERRIDE=hello_$USER\n"
+	pamEnv := scenarioFixture(t, "session.pam-env")
 	if err := os.WriteFile(pamEnvPath, []byte(pamEnv), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -125,13 +125,7 @@ func TestLoadPasswdEntryEdgeCases(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	passwdData := `
-# Comment line
-
-malformed:line:with:few:fields
-demouser:x:1000:1000:Demo User:/home/demouser:/bin/zsh
-demouser2:x:1001:1001:Demo User 2:/home/demouser2:/bin/bash
-`
+	passwdData := scenarioFixture(t, "edge-cases.passwd")
 	passwdPath := filepath.Join(tmpDir, "passwd")
 	if err := os.WriteFile(passwdPath, []byte(passwdData), 0644); err != nil {
 		t.Fatal(err)
@@ -196,7 +190,7 @@ demouser2:x:1001:1001:Demo User 2:/home/demouser2:/bin/bash
 func TestBuildGettySessionEnvTrustBoundary(t *testing.T) {
 	tmpDir := t.TempDir()
 	pamEnvPath := filepath.Join(tmpDir, "pam_env.conf")
-	pamEnvData := "EDITOR DEFAULT=vim\nLANG DEFAULT=C.UTF-8\nGREETING OVERRIDE=hi_$USER\n"
+	pamEnvData := scenarioFixture(t, "getty.pam-env")
 	if err := os.WriteFile(pamEnvPath, []byte(pamEnvData), 0o644); err != nil {
 		t.Fatal(err)
 	}

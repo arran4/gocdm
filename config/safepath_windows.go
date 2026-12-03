@@ -12,8 +12,6 @@ import (
 
 const maxSafeUserFileSize = 1 << 20 // 1 MiB
 
-var safePathGeteuid = os.Geteuid
-
 func validateRelUserPath(relPath string) ([]string, error) {
 	if relPath == "" {
 		return nil, fmt.Errorf("relative path cannot be empty")

@@ -1,0 +1,14 @@
+
+dialogrc="/tmp/dialogrc"
+countfrom=1
+display=1
+xtty="8"
+locktty=yes
+consolekit=no
+cktimeout=60
+altstartx=yes
+startxlog="/tmp/log"
+binlist=("a" "b")
+namelist=("A" "B")
+flaglist=("X" "C")
+serverargs=("-a" "-b")

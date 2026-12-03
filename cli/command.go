@@ -26,7 +26,7 @@ type SessionAction func(Selection) error
 //	pamService: --pam-service (default: "login") PAM service for direct getty mode.
 //	dryRun: --dry-run Print the selected command without executing it.
 //	forceMenu: --menu Show the menu even when only one session is found.
-//	debugEnv: --debug-env Print redacted session diagnostics before execution.
+//	debugEnv: --debug-env Print JSON account/session and environment-presence diagnostics without values.
 //	seen: (flag presence) Explicit command inputs.
 func Select(action SessionAction, configPath, rcfile, mode string, login, tuiLogin bool, pamService string, dryRun, forceMenu, debugEnv bool, seen map[string]bool) error {
 	selection, err := ResolveModeSelection(seen["mode"], mode, seen["login"], login)
@@ -54,6 +54,9 @@ func InternalSaveState() (code int, handled bool) {
 	if os.Getenv("GOCDM_INTERNAL_SAVE_STATE") != "1" {
 		return 0, false
 	}
-	runInternalSaveState(func(status int) { code = status })
-	return code, true
+	if err := saveInternalState(os.Getenv("GOCDM_STATE_HOME"), os.Getenv("GOCDM_STATE_SESSION"), os.Getenv("GOCDM_STATE_UID")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1, true
+	}
+	return 0, true
 }

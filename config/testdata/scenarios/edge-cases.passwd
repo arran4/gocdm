@@ -1,0 +1,6 @@
+
+# Comment line
+
+malformed:line:with:few:fields
+demouser:x:1000:1000:Demo User:/home/demouser:/bin/zsh
+demouser2:x:1001:1001:Demo User 2:/home/demouser2:/bin/bash

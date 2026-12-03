@@ -272,7 +272,7 @@ func TestRealBashLoginAndUserModes(t *testing.T) {
 			Args:   plan.Args,
 			Env:    []string{"HOME=" + resolvedHome, "PATH=/usr/bin:/bin"},
 			Dir:    resolvedHome,
-			Stdin:  strings.NewReader("shopt -q login_shell && echo LOGIN || echo NONLOGIN\nexit 0\n"),
+			Stdin:  strings.NewReader(scenarioFixture(t, "bash-user-input.sh")),
 			Stdout: &stdout,
 			Stderr: &bytes.Buffer{},
 		})
@@ -323,7 +323,7 @@ func TestRealZshLoginAndUserModes(t *testing.T) {
 			t.Fatal(err)
 		}
 		zprofile := fmt.Sprintf(
-			"echo zprofile >> %q\n[[ -o login ]] && echo LOGIN=yes >> %q || echo LOGIN=no >> %q\nprintf 'ARG0=%%s\\nPWD=%%s\\nHOME=%%s\\nSHELL=%%s\\nSPAWN=%%s\\n' \"$0\" \"$PWD\" \"$HOME\" \"$SHELL\" \"$GOCDM_SPAWN\" >> %q\n",
+			scenarioFixture(t, "zprofile.sh.tmpl"),
 			orderFile, orderFile, orderFile, orderFile,
 		)
 		if err := os.WriteFile(filepath.Join(resolvedHome, ".zprofile"), []byte(zprofile), 0o644); err != nil {
@@ -489,7 +489,7 @@ func TestRealZshLoginAndUserModes(t *testing.T) {
 			Args:   plan.Args,
 			Env:    []string{"HOME=" + resolvedHome, "PATH=/usr/bin:/bin"},
 			Dir:    resolvedHome,
-			Stdin:  strings.NewReader("[[ -o login ]] && echo LOGIN || echo NONLOGIN\nexit 0\n"),
+			Stdin:  strings.NewReader(scenarioFixture(t, "zsh-user-input.sh")),
 			Stdout: &stdout,
 			Stderr: &bytes.Buffer{},
 		})

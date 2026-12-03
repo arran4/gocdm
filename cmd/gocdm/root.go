@@ -186,7 +186,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 
 	c.BoolVar(&c.forceMenu, "menu", false, "Show the menu even when only one session is found.")
 
-	c.BoolVar(&c.debugEnv, "debug-env", false, "Print redacted session diagnostics before execution.")
+	c.BoolVar(&c.debugEnv, "debug-env", false, "Print JSON account/session and environment-presence diagnostics without values.")
 
 	c.CommandAction = func(c *RootCmd) error {
 
@@ -285,8 +285,8 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	fs.BoolVar(&c.forceMenu, "forceMenu", c.forceMenu, "Show the menu even when only one session is found.")
 	fs.BoolVar(&c.forceMenu, "menu", c.forceMenu, "Show the menu even when only one session is found.")
 
-	fs.BoolVar(&c.debugEnv, "debugEnv", c.debugEnv, "Print redacted session diagnostics before execution.")
-	fs.BoolVar(&c.debugEnv, "debug-env", c.debugEnv, "Print redacted session diagnostics before execution.")
+	fs.BoolVar(&c.debugEnv, "debugEnv", c.debugEnv, "Print JSON account/session and environment-presence diagnostics without values.")
+	fs.BoolVar(&c.debugEnv, "debug-env", c.debugEnv, "Print JSON account/session and environment-presence diagnostics without values.")
 
 	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {

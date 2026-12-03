@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 )
 
-var stateGeteuid = os.Geteuid
-
 type State struct {
 	LastSession string `json:"last_session"`
 }
@@ -59,7 +57,7 @@ func SafeSaveStateAt(home, lastSession string, expectedUID int) error {
 	if home == "" {
 		return fmt.Errorf("home directory not provided")
 	}
-	if expectedUID >= 0 && stateGeteuid() == 0 && expectedUID != 0 {
+	if expectedUID >= 0 && os.Geteuid() == 0 && expectedUID != 0 {
 		return fmt.Errorf("refusing to write user state in %q while running as root (expected uid %d)", home, expectedUID)
 	}
 	if err := ValidateHomeDir(home); err != nil {

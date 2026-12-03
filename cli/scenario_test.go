@@ -17,6 +17,8 @@ import (
 // used by the existing login scenarios. Every test owns its own instance.
 type sessionScenario struct {
 	process        ProcessContext
+	configure      ConfigurationOperation
+	configFiles    *config.Loader
 	authentication authenticationServices
 	selector       sessionSelector
 	planner        launchPlanner
@@ -30,6 +32,7 @@ func newSessionScenario(t *testing.T) *sessionScenario {
 	scenario := &sessionScenario{process: defaultProcessContext(), authentication: newAuthenticationServices(), selector: newSessionSelector(), planner: newLaunchPlanner(), executor: newSessionExecutor(), streams: Streams{In: bytes.NewReader(nil), Out: io.Discard, Err: io.Discard}}
 	// Environment-integration scenarios intentionally resolve process input at run.
 	scenario.executor.environment.base = nil
+	scenario.configure = loadInvocationConfig
 	return scenario
 }
 
@@ -62,11 +65,14 @@ func (scenario *sessionScenario) run(request Selection, exit func(int)) {
 	}
 	selector := scenario.selector
 	selector.files.loadUser = func(path string, account *config.AccountInfo) (*config.Config, error) {
+		if scenario.configFiles != nil {
+			return scenario.configFiles.LoadForUser(path, account.HomeDir, account.UID, scenario.process.EUID == 0 && account.UID != 0)
+		}
 		return config.LoadConfigForUser(path, account.HomeDir, account.UID, scenario.process.EUID == 0 && account.UID != 0)
 	}
 	planner := scenario.planner
 	planner.supportTier = scenario.process.SupportTier
-	err := RunSession(request, scenario.process, scenario.streams, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
+	err := RunSession(request, scenario.process, scenario.streams, scenario.configure, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
 	if err == nil {
 		return
 	}

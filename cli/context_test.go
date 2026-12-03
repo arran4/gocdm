@@ -88,8 +88,6 @@ func setupGettyContextTestEnv(t *testing.T) *sessionScenario {
 	scenario.process.UID, scenario.process.EUID = 0, 0
 	scenario.process.IsTerminal = func(int) bool { return true }
 	scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) { return noopTTYCleanup, "", nil }
-	originalSystemConfig := config.SystemConfigPath
-	t.Cleanup(func() { config.SystemConfigPath = originalSystemConfig })
 	for _, name := range []string{"DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT"} {
 		t.Setenv(name, "")
 	}
@@ -110,7 +108,7 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	}
 
 	// Root's home has a config and .xinitrc that must NEVER be selected for alice.
-	if err := os.WriteFile(filepath.Join(rootHome, ".cdmrc"), []byte("binlist=(\"root-cmd\")\nnamelist=(\"Root Cmd\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(rootHome, ".cdmrc"), []byte(scenarioFixture(t, "root.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(rootHome, ".xinitrc"), []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -121,7 +119,10 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 	if err := os.WriteFile(sysCfg, []byte("dialogrc=\"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	config.SystemConfigPath = sysCfg
+	scenario.configFiles = config.NewLoader(config.ConfigPaths{System: sysCfg}, nil)
+	scenario.configure = func(request Selection, mode OperatingMode) (*config.Config, error) {
+		return scenario.configFiles.LoadSystem(request.ConfigPath)
+	}
 
 	// Alice uses her own .cdmrc with empty binlist so session discovery runs against aliceHome.
 	if err := os.WriteFile(filepath.Join(aliceHome, ".cdmrc"), []byte("countfrom=2\n"), 0o644); err != nil {
@@ -223,7 +224,7 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Shell\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo-shell.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,7 +298,7 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
@@ -351,7 +352,7 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		}
 		scenario.authentication.passwdFile = passwdPath
 		cfgPath := filepath.Join(tmpDir, "cdmrc")
-		if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+		if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -394,7 +395,7 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		scenario.executor.environment.pamEnvFile = tmpDir
 
 		cfgPath := filepath.Join(tmpDir, "cdmrc")
-		if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+		if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -437,7 +438,7 @@ func TestUserSessionModePreservesInheritedEnvAndCWD(t *testing.T) {
 	t.Setenv("USER_CUSTOM_TOKEN", "keep-me")
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {

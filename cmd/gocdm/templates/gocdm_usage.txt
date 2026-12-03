@@ -12,7 +12,7 @@ Flags:
     {{formatFlagRow 22 20 "--pam-service string" "(default: \"login\")" "PAM service for direct getty mode."}}
     {{formatFlagRow 22 20 "--dry-run" "" "Print the selected command without executing it."}}
     {{formatFlagRow 22 20 "--menu" "" "Show the menu even when only one session is found."}}
-    {{formatFlagRow 22 20 "--debug-env" "" "Print redacted session diagnostics before execution."}}
+    {{formatFlagRow 22 20 "--debug-env" "" "Print JSON account/session and environment-presence diagnostics without values."}}
     {{formatFlagRow 22 20 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:

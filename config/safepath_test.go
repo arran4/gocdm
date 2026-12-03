@@ -104,9 +104,9 @@ func TestSafeSaveStateAt(t *testing.T) {
 	})
 
 	t.Run("refuses writing non-root user state as root", func(t *testing.T) {
-		origGeteuid := stateGeteuid
-		stateGeteuid = func() int { return 0 }
-		t.Cleanup(func() { stateGeteuid = origGeteuid })
+		if os.Geteuid() != 0 {
+			t.Skip("requires actual root identity")
+		}
 
 		home := t.TempDir()
 		err := SafeSaveStateAt(home, "bash", 1001)
@@ -177,7 +177,11 @@ func TestSafeSaveStateAt(t *testing.T) {
 		}
 		otherUID := os.Geteuid() + 12345
 		err := SafeSaveStateAt(home, "newsession", otherUID)
-		if err == nil || !strings.Contains(err.Error(), "owned by uid") {
+		want := "owned by uid"
+		if os.Geteuid() == 0 {
+			want = "running as root"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected ownership diagnostic error, got %v", err)
 		}
 		data, _ := os.ReadFile(statePath)
@@ -208,13 +212,9 @@ func TestLoadSystemConfigAndUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	origSys := SystemConfigPath
-	SystemConfigPath = sysCfg
-	t.Cleanup(func() { SystemConfigPath = origSys })
+	loader := NewLoader(ConfigPaths{Home: rootHome, System: sysCfg}, nil)
 
-	t.Setenv("HOME", rootHome)
-
-	sysLoaded, err := LoadSystemConfig("")
+	sysLoaded, err := loader.LoadSystem("")
 	if err != nil {
 		t.Fatalf("LoadSystemConfig failed: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestLoadSystemConfigAndUserConfig(t *testing.T) {
 		t.Fatalf("LoadSystemConfig must ignore launcher HOME, got countfrom=%d (want 5)", sysLoaded.CountFrom)
 	}
 
-	aliceLoaded, err := LoadConfigForUser("", aliceHome, os.Geteuid(), true)
+	aliceLoaded, err := loader.LoadForUser("", aliceHome, os.Geteuid(), true)
 	if err != nil {
 		t.Fatalf("LoadConfigForUser failed: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestLoadSystemConfigAndUserConfig(t *testing.T) {
 	if err := os.MkdirAll(bobHome, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bobLoaded, err := LoadConfigForUser("", bobHome, os.Geteuid(), true)
+	bobLoaded, err := loader.LoadForUser("", bobHome, os.Geteuid(), true)
 	if err != nil {
 		t.Fatalf("LoadConfigForUser fallback failed: %v", err)
 	}

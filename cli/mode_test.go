@@ -443,7 +443,7 @@ func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
 	configPath := tmpDir + "/cdmrc"
-	content := "binlist=(\"echo ok\")\nnamelist=(\"Ok\")\nflaglist=(\"C\")\n"
+	content := scenarioFixture(t, "echo-ok.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +536,7 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	configPath := tmpDir + "/cdmrc"
-	content := "binlist=(\"echo ok\")\nnamelist=(\"Ok\")\nflaglist=(\"C\")\n"
+	content := scenarioFixture(t, "echo-ok.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +593,7 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
 	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Ok\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-ok.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	scenario.run(Selection{ConfigPath: configPath, Mode: ModeSelectUser}, func(c int) {

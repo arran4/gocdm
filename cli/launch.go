@@ -105,7 +105,9 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 				if !request.DryRun {
 					return plan, fmt.Errorf("Failed to find free display: %w", err)
 				}
-				fmt.Fprintf(streams.Err, "Dry run warning: Failed to find free display: %v. Assuming :0.\n", err)
+				if _, outputErr := fmt.Fprintf(streams.Err, "Dry run warning: Failed to find free display: %v. Assuming :0.\n", err); outputErr != nil {
+					return plan, fmt.Errorf("write planning warning: %w", outputErr)
+				}
 				plan.Display = 0
 			}
 		}
@@ -114,7 +116,9 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 			if !request.DryRun {
 				return plan, fmt.Errorf("Failed to get VT: %w", err)
 			}
-			fmt.Fprintf(streams.Err, "Dry run warning: Failed to get VT: %v. Assuming VT7.\n", err)
+			if _, outputErr := fmt.Fprintf(streams.Err, "Dry run warning: Failed to get VT: %v. Assuming VT7.\n", err); outputErr != nil {
+				return plan, fmt.Errorf("write planning warning: %w", outputErr)
+			}
 			plan.VT = "7"
 		}
 		if !plan.ExistingX {
@@ -261,7 +265,9 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 			defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restoreTTY()) }()
 		}
 		if err := executor.state.saveAuthenticated(account, chosen.Session.Name); err != nil {
-			fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err)
+			if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
+				return fmt.Errorf("write state warning: %w", outputErr)
+			}
 		}
 	} else {
 		desktop, currentDesktop := ResolveDesktopMetadata(chosen.Session)
@@ -271,7 +277,9 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 		})
 		if chosen.Home != "" {
 			if err := executor.state.save(chosen.Home, chosen.Session.Name, executor.state.uid); err != nil {
-				fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err)
+				if _, outputErr := fmt.Fprintf(streams.Err, "Warning: Failed to save state: %v\n", err); outputErr != nil {
+					return fmt.Errorf("write state warning: %w", outputErr)
+				}
 			}
 		}
 	}

@@ -77,22 +77,8 @@ func TestDiscoverSessions(t *testing.T) {
 	shellsContent := "# /etc/shells: valid login shells\n" +
 		testCommand + "\n"
 
-	// Save original vars
-	origX11 := X11SessionsDir
-	origXSessions := XSessionsDir
-	origWaylandSessions := WaylandSessionsDir
-	defer func() {
-		X11SessionsDir = origX11
-		XSessionsDir = origXSessions
-		WaylandSessionsDir = origWaylandSessions
-	}()
-
-	X11SessionsDir = x11Dir
-	XSessionsDir = xsessionsDir
-	WaylandSessionsDir = waylandSessionsDir
-
-	// Test Discovery
 	d := NewDiscoverer()
+	d.X11Dir, d.XSessionsDir, d.WaylandDir = x11Dir, xsessionsDir, waylandSessionsDir
 	d.OpenShells = func(path string) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader(shellsContent)), nil
 	}
@@ -260,19 +246,11 @@ func TestDiscoverSkipsEmptyHomeAndPrivilegedSymlinks(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(origWD) })
 
-	origX11 := X11SessionsDir
-	origXSessions := XSessionsDir
-	origWayland := WaylandSessionsDir
-	X11SessionsDir = filepath.Join(tmpDir, "empty-x11")
-	XSessionsDir = filepath.Join(tmpDir, "empty-xsessions")
-	WaylandSessionsDir = filepath.Join(tmpDir, "empty-wayland")
-	t.Cleanup(func() {
-		X11SessionsDir = origX11
-		XSessionsDir = origXSessions
-		WaylandSessionsDir = origWayland
-	})
-
 	d := NewDiscoverer()
+	d.X11Dir = filepath.Join(tmpDir, "empty-x11")
+	d.XSessionsDir = filepath.Join(tmpDir, "empty-xsessions")
+	d.WaylandDir = filepath.Join(tmpDir, "empty-wayland")
+
 	d.OpenShells = func(string) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("")), nil
 	}
@@ -299,16 +277,16 @@ func TestDiscoverSkipsEmptyHomeAndPrivilegedSymlinks(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 	realDesktop := filepath.Join(tmpDir, "evil.desktop")
-	if err := os.WriteFile(realDesktop, []byte("[Desktop Entry]\nName=Evil\nExec="+testCommand+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(realDesktop, []byte(scenarioFixture(t, "symlink.desktop.prefix")+testCommand+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(realDesktop, filepath.Join(userWayland, "evil.desktop")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	origEuid := discoveryGeteuid
-	discoveryGeteuid = func() int { return 0 }
-	t.Cleanup(func() { discoveryGeteuid = origEuid })
+	if os.Geteuid() != 0 {
+		t.Skip("privileged symlink coverage requires actual root identity")
+	}
 
 	sessions, err = d.Discover(userHome)
 	if err != nil {
@@ -347,17 +325,10 @@ func TestShellSessionIsShellFlagAndRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	origX11 := X11SessionsDir
-	origXSessions := XSessionsDir
-	origWayland := WaylandSessionsDir
-	X11SessionsDir = filepath.Join(tmpDir, "no-x11")
-	XSessionsDir = filepath.Join(tmpDir, "no-xsessions")
-	WaylandSessionsDir = filepath.Join(tmpDir, "no-wayland")
-	t.Cleanup(func() {
-		X11SessionsDir = origX11
-		XSessionsDir = origXSessions
-		WaylandSessionsDir = origWayland
-	})
+	d := NewDiscoverer()
+	d.X11Dir = filepath.Join(tmpDir, "no-x11")
+	d.XSessionsDir = filepath.Join(tmpDir, "no-xsessions")
+	d.WaylandDir = filepath.Join(tmpDir, "no-wayland")
 
 	home := filepath.Join(tmpDir, "home")
 	if err := os.MkdirAll(home, 0o755); err != nil {
@@ -367,7 +338,6 @@ func TestShellSessionIsShellFlagAndRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := NewDiscoverer()
 	d.ShellsFile = shellsFile
 	d.ExecLookPath = func(file string) (string, error) {
 		if file == zshLink {

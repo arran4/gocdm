@@ -180,7 +180,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Zsh\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo-zsh.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	scenario.process.Readlink = func(p string) (string, error) {
@@ -246,7 +246,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 		if sess.pamPutEnv["XDG_SESSION_TYPE"] != "tty" || sess.pamPutEnv["XDG_VTNR"] != "2" || sess.pamPutEnv["XDG_SEAT"] != "seat0" {
 			t.Fatalf("unexpected PAM metadata passed before OpenSession: %+v", sess.pamPutEnv)
 		}
-		if !strings.Contains(noticeOut.String(), "Last login: Thu Nov 19 on tty2\n   ASCII MOTD\n") {
+		if !strings.Contains(noticeOut.String(), scenarioFixture(t, "login-notices.txt")) {
 			t.Fatalf("unexpected stdout notices: %q", noticeOut.String())
 		}
 		if noticeErr.String() != "Warning: quota near limit\n" {
@@ -323,7 +323,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 
 	t.Run("X session supervision passes user credentials and closes PAM on exit", func(t *testing.T) {
 		xCfg := filepath.Join(tmpDir, "x-cdmrc")
-		if err := os.WriteFile(xCfg, []byte("binlist=(\"xterm\")\nnamelist=(\"XTerm\")\nflaglist=(\"X\")\n"), 0o644); err != nil {
+		if err := os.WriteFile(xCfg, []byte(scenarioFixture(t, "xterm.cdmrc")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -368,18 +368,9 @@ func TestRunInternalSaveStateRefusesRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires a real root subprocess; no privilege-check seam")
 	}
-	scenario := setupGettyContextTestEnv(t)
-	scenario.process.EUID = 0
-	t.Setenv("GOCDM_INTERNAL_SAVE_STATE", "1")
-	t.Setenv("GOCDM_STATE_HOME", t.TempDir())
-	t.Setenv("GOCDM_STATE_SESSION", "zsh")
-	t.Setenv("GOCDM_STATE_UID", "1001")
-
-	var exited bool
-	var code int
-	runInternalSaveState(func(c int) { exited = true; code = c })
-	if !exited || code != 1 {
-		t.Fatalf("expected root internal state write to exit(1), got exited=%v code=%d", exited, code)
+	err := saveInternalState(t.TempDir(), "test-session", "1001")
+	if err == nil || !strings.Contains(err.Error(), "refusing internal state write as root") {
+		t.Fatalf("expected kernel-enforced refusal: %v", err)
 	}
 }
 

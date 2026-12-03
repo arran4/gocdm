@@ -6,10 +6,8 @@ import (
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/session"
-	"github.com/arran4/gocdm/x11"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -87,7 +85,7 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte("binlist=(\"echo test\")\nnamelist=(\"Test\")\nflaglist=(\"C\")"), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-test.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +123,7 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte("binlist=(\"echo test\")\nnamelist=(\"Test\")\nflaglist=(\"C\")"), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-test.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -200,9 +198,7 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("echo hi")
-namelist=("Test")
-flaglist=("C")`
+	content := scenarioFixture(t, "echo-hi.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -240,9 +236,7 @@ func TestRunWaylandSessionDryRun(t *testing.T) {
 		}
 	})
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("sway")
-namelist=("Sway")
-flaglist=("W")`
+	content := scenarioFixture(t, "sway.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -289,9 +283,7 @@ func TestRunConsoleSessionDryRun(t *testing.T) {
 		}
 	})
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("echo test")
-namelist=("Test")
-flaglist=("C")`
+	content := scenarioFixture(t, "echo-test.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -329,9 +321,7 @@ func TestRunXSessionDryRun(t *testing.T) {
 		}
 	})
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("startx")
-namelist=("TestX")
-flaglist=("X")`
+	content := scenarioFixture(t, "startx.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -369,9 +359,7 @@ func TestRunConsoleEmptyCommand(t *testing.T) {
 	})
 	t.Setenv("HOME", tmpDir)
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("")
-namelist=("Empty")
-flaglist=("C")`
+	content := scenarioFixture(t, "empty-command.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -413,22 +401,9 @@ func TestRunXSessionLockTTYActive(t *testing.T) {
 			t.Errorf("cleanup failed: %v", err)
 		}
 	})
-	origExecCommand := x11.ExecCommand
-	defer func() { x11.ExecCommand = origExecCommand }()
-	x11.ExecCommand = func(name string, arg ...string) *exec.Cmd {
-		cs := []string{"-test.run=TestHelperProcess", "--", name}
-		cs = append(cs, arg...)
-		cmd := exec.Command(os.Args[0], cs...)
-		cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "MOCK_TTY_KEEP=1")
-		return cmd
-	}
+	scenario.planner.displays = inactiveTestDisplay{}
 	configPath := tmpDir + "/cdmrc"
-	content := `binlist=("startx")
-namelist=("TestX")
-flaglist=("X")
-locktty=yes
-display=0
-xtty=keep`
+	content := scenarioFixture(t, "locked-x11.cdmrc")
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -442,12 +417,6 @@ xtty=keep`
 
 	var outputBuffer bytes.Buffer
 	scenario.streams.Out = &outputBuffer
-	// Setup an empty temp dir as X11 socket directory so display :0 is considered inactive
-	origX11Dir := x11.X11SocketDir
-	x11.X11SocketDir = t.TempDir()
-	defer func() { x11.X11SocketDir = origX11Dir }()
-	// This tests the dry run logic with locktty parsed
-	// Since X11 socket dir is mocked to an empty directory, display :0 is inactive
 	scenario.run(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 
 	output := outputBuffer.String()
@@ -461,35 +430,9 @@ xtty=keep`
 		t.Errorf("Expected output to start with %q, got %q", expectedInactive, output)
 	}
 }
-func TestHelperProcess(t *testing.T) {
-	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
-		return
-	}
-	defer os.Exit(0)
-	args := os.Args
-	for len(args) > 0 {
-		if args[0] == "--" {
-			args = args[1:]
-			break
-		}
-		args = args[1:]
-	}
-	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "No command\n")
-		os.Exit(2)
-	}
-	cmd := args[0]
-	if cmd == "tty" {
-		if os.Getenv("MOCK_TTY_KEEP") == "1" {
-			fmt.Println("/dev/tty7")
-			os.Exit(0)
-		}
-		os.Exit(1)
-	}
-	if cmd == "chvt" {
-		os.Exit(0)
-	}
-	if cmd == "startx" {
-		os.Exit(0)
-	}
-}
+
+type inactiveTestDisplay struct{}
+
+func (inactiveTestDisplay) IsDisplayActive(int) bool          { return false }
+func (inactiveTestDisplay) FindFreeDisplay() (int, error)     { return 0, nil }
+func (inactiveTestDisplay) GetVT(string, int) (string, error) { return "7", nil }

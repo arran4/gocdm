@@ -13,7 +13,7 @@ import (
 )
 
 func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
-	for _, scenario := range []string{"success", "child-failure", "start-failure", "restore-failure", "diagnostic-failure"} {
+	for _, scenario := range []string{"success", "child-failure", "start-failure", "restore-failure", "diagnostic-failure", "state-warning-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			var events []string
@@ -22,7 +22,13 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 			account := &config.AccountInfo{Username: "canonical-user", HomeDir: "/home/target", UID: 1001, GID: 1002, Shell: "/bin/test-shell"}
 			executor := sessionExecutor{
 				environment: sessionEnvironment{pid: 99, directory: func(home string, _ io.Writer) (string, error) { return home, nil }, currentVT: func() string { return "2" }},
-				state:       sessionPersistence{saveAuthenticated: func(*config.AccountInfo, string) error { events = append(events, "save"); return nil }},
+				state: sessionPersistence{saveAuthenticated: func(*config.AccountInfo, string) error {
+					events = append(events, "save")
+					if scenario == "state-warning-failure" {
+						return failure
+					}
+					return nil
+				}},
 				prepareTTY: func(*config.AccountInfo) (TTYCleanup, string, error) {
 					events = append(events, "prepare-tty")
 					return func() error {
@@ -49,6 +55,9 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 			}
 			var output bytes.Buffer
 			streams := Streams{In: bytes.NewReader(nil), Out: &output, Err: &output}
+			if scenario == "state-warning-failure" {
+				streams.Err = failingOutput{io.ErrClosedPipe}
+			}
 			if scenario == "diagnostic-failure" {
 				streams.Out = failingOutput{io.ErrClosedPipe}
 			}
@@ -68,7 +77,7 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 				ExecutionOperation(executor.run),
 			)
 			want := []string{"prepare-tty", "save", "child", "restore-tty", "close"}
-			if scenario == "diagnostic-failure" {
+			if scenario == "diagnostic-failure" || scenario == "state-warning-failure" {
 				want = []string{"prepare-tty", "save", "restore-tty", "close"}
 			}
 			if !reflect.DeepEqual(events, want) || transaction.closes != 1 {
@@ -77,7 +86,7 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 			if (scenario == "restore-failure" || scenario == "start-failure") && !errors.Is(err, failure) {
 				t.Fatalf("boundary failure lost: %v", err)
 			}
-			if scenario == "diagnostic-failure" && !errors.Is(err, io.ErrClosedPipe) {
+			if (scenario == "diagnostic-failure" || scenario == "state-warning-failure") && !errors.Is(err, io.ErrClosedPipe) {
 				t.Fatalf("diagnostic writer failure lost: %v", err)
 			}
 			if scenario == "child-failure" {

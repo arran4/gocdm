@@ -1,0 +1,3 @@
+echo zprofile >> %q
+[[ -o login ]] && echo LOGIN=yes >> %q || echo LOGIN=no >> %q
+printf 'ARG0=%%s\nPWD=%%s\nHOME=%%s\nSHELL=%%s\nSPAWN=%%s\n' "$0" "$PWD" "$HOME" "$SHELL" "$GOCDM_SPAWN" >> %q

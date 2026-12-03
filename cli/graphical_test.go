@@ -163,7 +163,7 @@ func TestResolveUseConsoleKitPolicy(t *testing.T) {
 	})
 }
 
-func setupIsolatedSessionDirs(t *testing.T) (x11Dir, xDir, wDir string) {
+func setupIsolatedSessionDirs(t *testing.T) (discoverer *session.Discoverer, x11Dir, xDir, wDir string) {
 	t.Helper()
 	base := t.TempDir()
 	x11Dir = filepath.Join(base, "x11")
@@ -175,20 +175,9 @@ func setupIsolatedSessionDirs(t *testing.T) (x11Dir, xDir, wDir string) {
 		}
 	}
 
-	origX11 := session.X11SessionsDir
-	origXS := session.XSessionsDir
-	origWS := session.WaylandSessionsDir
-	origWrapper := session.PlasmaWaylandWrapperPath
-	t.Cleanup(func() {
-		session.X11SessionsDir = origX11
-		session.XSessionsDir = origXS
-		session.WaylandSessionsDir = origWS
-		session.PlasmaWaylandWrapperPath = origWrapper
-	})
-	session.X11SessionsDir = x11Dir
-	session.XSessionsDir = xDir
-	session.WaylandSessionsDir = wDir
-	return x11Dir, xDir, wDir
+	discoverer = session.NewDiscoverer()
+	discoverer.X11Dir, discoverer.XSessionsDir, discoverer.WaylandDir = x11Dir, xDir, wDir
+	return discoverer, x11Dir, xDir, wDir
 }
 
 func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
@@ -210,11 +199,11 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	buildGraphicalProbeBinaries(t, binDir, "plasma-dbus-run-session-if-needed", "startplasma-wayland")
 	plantDotfileSentinels(t, aliceHome)
 
-	_, _, waylandDir := setupIsolatedSessionDirs(t)
-	session.PlasmaWaylandWrapperPath = filepath.Join(binDir, "plasma-dbus-run-session-if-needed")
+	discoverer, _, _, waylandDir := setupIsolatedSessionDirs(t)
+	discoverer.WaylandWrappers = []string{filepath.Join(binDir, "plasma-dbus-run-session-if-needed")}
 	writeGraphicalTemplateDesktop(t, filepath.Join(waylandDir, "plasma.desktop"), "plasma.desktop.tmpl", binDir)
 	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
-		d := session.NewDiscoverer()
+		d := discoverer
 		d.ShellsFile = os.DevNull
 		d.OpenShells = func(string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("")), nil
@@ -345,7 +334,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	})
 
 	t.Run("does not fabricate XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS when PAM omits them and recovers cleanly for next login", func(t *testing.T) {
-		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\nGOCDM_PROBE_FAIL_CMD OVERRIDE=startplasma-wayland\nGOCDM_PROBE_EXIT OVERRIDE=23\n"), 0o644); err != nil {
+		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+scenarioFixture(t, "wayland-failure.pam-env")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -408,18 +397,11 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	scenario := setupGettyContextTestEnv(t)
 	origStat := scenario.process.Stat
-	origX11Exec := x11.ExecCommand
-	origX11SocketDir := x11.X11SocketDir
-
-	t.Cleanup(func() {
-
-		x11.ExecCommand = origX11Exec
-		x11.X11SocketDir = origX11SocketDir
-
-	})
-	x11.ExecCommand = exec.Command
-	x11.X11SocketDir = t.TempDir()
-
+	xSystem, err := x11.NewSystem(x11.SocketDirectory(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenario.planner.displays = xSystem
 	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -438,10 +420,10 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GOCDM_PROBE_DIR", probeDir)
 
-	_, xsessionsDir, _ := setupIsolatedSessionDirs(t)
+	discoverer, _, xsessionsDir, _ := setupIsolatedSessionDirs(t)
 	writeGraphicalTemplateDesktop(t, filepath.Join(xsessionsDir, "plasmax11.desktop"), "x11_quoted.desktop.tmpl", binDir)
 	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
-		d := session.NewDiscoverer()
+		d := discoverer
 		d.ShellsFile = os.DevNull
 		d.OpenShells = func(string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("")), nil
@@ -507,7 +489,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 				return nil
 			}, "2", nil
 		}
-		scenario.executor.programs.launchX = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
@@ -558,7 +540,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	})
 
 	t.Run("X11 child failure still restores TTY and closes PAM session", func(t *testing.T) {
-		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\nGOCDM_PROBE_FAIL_CMD OVERRIDE=startx\nGOCDM_PROBE_EXIT OVERRIDE=1\n"), 0o644); err != nil {
+		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+scenarioFixture(t, "x11-failure.pam-env")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -577,7 +559,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 				return nil
 			}, "2", nil
 		}
-		scenario.executor.programs.launchX = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
@@ -607,7 +589,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: sess}
 		}
-		scenario.executor.programs.launchX = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
@@ -672,8 +654,10 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 
 		// Now switch discovered sessions to Wayland and test ModeUserSession
 		_ = os.Remove(filepath.Join(xsessionsDir, "plasmax11.desktop"))
-		_, _, waylandDir := setupIsolatedSessionDirs(t)
-		session.PlasmaWaylandWrapperPath = filepath.Join(binDir, "plasma-dbus-run-session-if-needed")
+		discoverer, _, _, waylandDir := setupIsolatedSessionDirs(t)
+		scenario.selector.discover = discoverer.Discover
+		discoverer.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+		discoverer.WaylandWrappers = []string{filepath.Join(binDir, "plasma-dbus-run-session-if-needed")}
 		writeGraphicalTemplateDesktop(t, filepath.Join(waylandDir, "plasma.desktop"), "plasma.desktop.tmpl", binDir)
 
 		var waylandBinary string

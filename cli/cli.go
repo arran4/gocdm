@@ -17,27 +17,18 @@ import (
 
 var Version = "dev"
 
-func runInternalSaveState(exit func(int)) {
+func saveInternalState(home, sessionName, uidText string) error {
 	if os.Geteuid() == 0 {
-		fmt.Fprintln(os.Stderr, "refusing internal state write as root")
-		exit(1)
-		return
+		return fmt.Errorf("refusing internal state write as root")
 	}
-	home := os.Getenv("GOCDM_STATE_HOME")
-	sessionName := os.Getenv("GOCDM_STATE_SESSION")
-	uidStr := os.Getenv("GOCDM_STATE_UID")
-	uid, err := strconv.Atoi(uidStr)
+	uid, err := strconv.Atoi(uidText)
 	if err != nil || uid <= 0 {
-		fmt.Fprintf(os.Stderr, "invalid internal state uid %q\n", uidStr)
-		exit(1)
-		return
+		return fmt.Errorf("invalid internal state uid %q", uidText)
 	}
 	if err := config.SafeSaveStateAt(home, sessionName, uid); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to save state: %v\n", err)
-		exit(1)
-		return
+		return fmt.Errorf("failed to save state: %w", err)
 	}
-	exit(0)
+	return nil
 }
 
 // Selection contains the application inputs after command parsing.
