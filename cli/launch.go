@@ -62,7 +62,7 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 		return plan, err
 	}
 	switch plan.Kind {
-	case "C":
+	case session.Console:
 		parts, err := config.SplitCommand(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid command: %w", err)
@@ -82,7 +82,7 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 			return plan, err
 		}
 		plan.Binary, plan.Args, plan.ShellEnv = console.Binary, console.Args, console.ShellEnv
-	case "W":
+	case session.Wayland:
 		parts, err := ParseGraphicalExec(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid Wayland session command: %w", err)
@@ -94,7 +94,7 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 				return plan, fmt.Errorf("Command not found: %s: %w", parts[0], err)
 			}
 		}
-	case "X":
+	case session.X11:
 		plan.ServerArgs = cfg.ServerArgs
 		if !planner.supportsX {
 			return plan, fmt.Errorf("X session launch is not supported on %s (support tier: %s)", planner.goos, planner.supportTier)
@@ -139,14 +139,14 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 func describeSessionLaunch(output io.Writer, plan LaunchPlan) error {
 	var err error
 	switch plan.Kind {
-	case "C":
+	case session.Console:
 		_, err = fmt.Fprintf(output, "Dry run: would execute console program: %s %v\n", plan.Args[0], plan.Args[1:])
 		if err == nil && plan.LoginArg0 != "" {
 			_, err = fmt.Fprintf(output, "Dry run: login shell argv[0]=%s\n", plan.LoginArg0)
 		}
-	case "W":
+	case session.Wayland:
 		_, err = fmt.Fprintf(output, "Dry run: would execute Wayland program: %s %v\n", plan.Args[0], plan.Args[1:])
-	case "X":
+	case session.X11:
 		if plan.ExistingX {
 			_, err = fmt.Fprintf(output, "Dry run: would switch to existing X session on display :%d VT%s\n", plan.Display, plan.VT)
 		} else {
@@ -295,7 +295,7 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 			return err
 		}
 	}
-	if plan.Kind == "X" {
+	if plan.Kind == session.X11 {
 		cfg := chosen.Config
 		consoleKit := resolveUseConsoleKit(cfg, environment, executor.programs.lookPath)
 		options := x11.LaunchOptions{

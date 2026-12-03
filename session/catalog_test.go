@@ -93,6 +93,12 @@ func TestDiscoveryFailuresRemainActionable(t *testing.T) {
 	if _, err := discoverer.Discover(""); err == nil || !strings.Contains(err.Error(), "session source") {
 		t.Fatalf("non-directory source suppressed: %v", err)
 	}
+	discoverer.XSessionsDir = ""
+	discoverer.ShellsFile = "synthetic-shells"
+	discoverer.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(discoveryFailureReader{fs.ErrNotExist}), nil }
+	if _, err := discoverer.Discover(""); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "discover shells") {
+		t.Fatalf("read failure mistaken for optional absence: %v", err)
+	}
 	_, err := discoverer.parseDesktopReader(discoveryFailureReader{fs.ErrPermission}, "synthetic.desktop", X11)
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("reader failure lost: %v", err)

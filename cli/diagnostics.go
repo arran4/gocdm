@@ -42,11 +42,11 @@ func writeSessionDiagnostics(output io.Writer, mode OperatingMode, kind session.
 		diagnostic.Mode = string(mode)
 	}
 	switch kind {
-	case "C":
+	case session.Console:
 		diagnostic.Kind = "console"
-	case "W":
+	case session.Wayland:
 		diagnostic.Kind = "wayland"
-	case "X":
+	case session.X11:
 		diagnostic.Kind = "x11"
 	}
 	diagnostic.Account.Source = "process_credentials"

@@ -161,7 +161,7 @@ func setPAMSessionMetadata(loginSession auth.LoginSession, stype session.Kind, d
 		return err
 	}
 	values := [][2]string{{"XDG_SESSION_TYPE", sessionType}, {"XDG_SESSION_CLASS", "user"}}
-	if stype == "W" || stype == "X" {
+	if stype == session.Wayland || stype == session.X11 {
 		values = append(values, [2]string{"XDG_SESSION_DESKTOP", desktopSession}, [2]string{"XDG_CURRENT_DESKTOP", currentDesktop})
 	}
 	if vt != "" {
