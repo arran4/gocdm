@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"reflect"
@@ -61,14 +62,13 @@ func TestExecutorRestoresTTYBeforeTransactionClose(t *testing.T) {
 			if scenario == "diagnostic-failure" {
 				streams.Out = failingOutput{io.ErrClosedPipe}
 			}
-			err := RunSession(Selection{Mode: ModeSelectLogin, DebugEnv: scenario == "diagnostic-failure"},
-				streams,
+			err := RunSession(Selection{Mode: ModeSelectLogin, DebugEnv: scenario == "diagnostic-failure"}, SessionContext{Context: context.Background()}, streams,
 				ProcessContext{UID: 0, EUID: 0, SupportsLogin: true, IsTerminal: func(int) bool { return true }},
 				ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
-				AuthenticationOperation(func(Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
+				AuthenticationOperation(func(context.Context, Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
 					return account, transaction, nil
 				}),
-				SelectionOperation(func(Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
+				SelectionOperation(func(context.Context, Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
 					return SessionChoice{}, nil
 				}),
 				PlanningOperation(func(Selection, OperatingMode, SessionChoice, Streams) (LaunchPlan, error) {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"io"
 	"reflect"
 	"testing"
@@ -48,14 +49,14 @@ func TestSelectorUsesSavedIdentityWithDuplicateLabels(t *testing.T) {
 			selector := sessionSelector{
 				files:    selectionFiles{home: func() (string, error) { return "/synthetic/home", nil }, loadState: func(string, int) (*config.State, error) { return state, nil }},
 				discover: func(string) ([]session.Session, error) { return candidates, nil },
-				menu: func(_ string, _ []string, _ []string, _ int, index int, _ string, _ string) (int, error) {
+				menu: func(_ context.Context, _ string, _ []string, _ []string, _ int, index int, _ string, _ string) (int, error) {
 					if index != want {
 						t.Fatalf("menu default %d want %d", index, want)
 					}
 					return index, nil
 				},
 			}
-			choice, err := selector.choose(Selection{}, ModeUserSession, config.DefaultConfig(), nil, Streams{Out: io.Discard, Err: io.Discard})
+			choice, err := selector.choose(context.Background(), Selection{}, ModeUserSession, config.DefaultConfig(), nil, Streams{Out: io.Discard, Err: io.Discard})
 			if err != nil || choice.Session.ID != candidates[want].ID {
 				t.Fatalf("choice=%+v err=%v", choice, err)
 			}

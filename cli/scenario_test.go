@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"testing"
 
+	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/cmd"
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/x11"
@@ -33,6 +36,8 @@ func newSessionScenario(t *testing.T) *sessionScenario {
 	// Environment-integration scenarios intentionally resolve process input at run.
 	scenario.executor.environment.base = nil
 	scenario.configure = loadInvocationConfig
+	scenario.authentication.tty = func(io.Reader) (string, error) { return "tty2", nil }
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator { return mockAuthenticator{} }
 	return scenario
 }
 
@@ -72,7 +77,7 @@ func (scenario *sessionScenario) run(request Selection, exit func(int)) {
 	}
 	planner := scenario.planner
 	planner.supportTier = scenario.process.SupportTier
-	err := RunSession(request, scenario.process, scenario.streams, scenario.configure, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
+	err := RunSession(request, SessionContext{Context: context.Background()}, scenario.process, scenario.streams, scenario.configure, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
 	if err == nil {
 		return
 	}
@@ -85,4 +90,45 @@ func (scenario *sessionScenario) run(request Selection, exit func(int)) {
 		fmt.Fprintln(scenario.streams.Err, err)
 	}
 	exit(code)
+}
+
+type testConversation struct {
+	responses []string
+	index     int
+	notices   []auth.Notice
+}
+
+func (conversation *testConversation) Prompt(prompt auth.Prompt) (string, error) {
+	conversation.notices = append(conversation.notices, prompt.Notices...)
+	if conversation.index >= len(conversation.responses) {
+		return "", auth.ErrConversationCancelled
+	}
+	response := conversation.responses[conversation.index]
+	conversation.index++
+	return response, nil
+}
+func (conversation *testConversation) Messages(notices []auth.Notice) error {
+	conversation.notices = append(conversation.notices, notices...)
+	return nil
+}
+func testConversationCredentials(conversation auth.Conversation) (string, string, error) {
+	username, err := conversation.Prompt(auth.Prompt{Style: auth.PromptVisible, Text: "Account: "})
+	if err != nil {
+		return "", "", err
+	}
+	response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden, Text: "Challenge: "})
+	if err != nil {
+		return "", "", err
+	}
+	return username, response, nil
+}
+
+func currentUsername() string {
+	if envUser := os.Getenv("USER"); envUser != "" {
+		return envUser
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
 }

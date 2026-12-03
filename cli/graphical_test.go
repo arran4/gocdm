@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -239,8 +240,8 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 		}
 		return origStat(p)
 	}
-	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
-		return "alice", "pw", nil
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return &testConversation{responses: []string{"alice", "pw"}}, nil
 	}
 	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
 		return config.SafeSaveSelectionAt(acct.HomeDir, selection, acct.UID)
@@ -263,11 +264,11 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 				"XDG_SESSION_ID=11",
 			},
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		scenario.authentication.tui = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
-			return "alice", "pw", authFn("alice", "pw")
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+			return &testConversation{responses: []string{"alice", "pw"}}, nil
 		}
 		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
@@ -349,7 +350,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 			closeCalled: &closed,
 			pamEnv:      nil,
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
 		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
@@ -382,7 +383,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 		_ = os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\n"), 0o644)
 		var closed2 bool
 		sess2 := &spyLoginSession{username: "alice", closeCalled: &closed2}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: sess2}
 		}
 		exited = false
@@ -476,11 +477,11 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 				"XDG_SESSION_ID=19",
 			},
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		scenario.authentication.tui = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
-			return "alice", "pw", authFn("alice", "pw")
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+			return &testConversation{responses: []string{"alice", "pw"}}, nil
 		}
 		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
@@ -550,7 +551,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		var events []string
 		var closed bool
 		sess := &spyLoginSession{username: "alice", events: &events, closeCalled: &closed}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
 		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
@@ -586,7 +587,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 			closeCalled: &closed,
 			pamEnv:      []string{"XDG_SESSION_ID=20"},
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: sess}
 		}
 		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
@@ -613,16 +614,18 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		t.Setenv("XDG_SESSION_ID", "42")
 		scenario.process.UID = uid
 		scenario.process.EUID = uid
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			t.Fatal("user session mode must never invoke PAM authenticator")
 			return nil
 		}
-		scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
 			t.Fatal("user session mode must never prompt for credentials")
-			return "", "", nil
+			return &testConversation{responses:
+
+			// First test X11 autostart
+			[]string{"", ""}}, nil
 		}
 
-		// First test X11 autostart
 		var capturedBin []string
 		var capturedCK bool
 		var capturedEnv []string

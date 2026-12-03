@@ -248,6 +248,7 @@ jobs:
         run: |
           go test -race ./...
           go test -tags=nopam ./...
+          go test -race -tags=pam_integration ./auth
       - name: Verify pinned CLI generation
         run: |
           go generate ./internal/generate

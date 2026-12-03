@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -197,8 +198,8 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 		return origStat(p)
 	}
 
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		return "alice", "pw", authFunc("alice", "pw")
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return &testConversation{responses: []string{"alice", "pw"}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
 	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
@@ -221,7 +222,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 				{Style: auth.NoticeError, Text: "Warning: quota near limit"},
 			},
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
 		scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
@@ -281,7 +282,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 				closeCalled: &closed,
 				notices:     []auth.Notice{{Style: auth.NoticeInfo, Text: fmt.Sprintf("MOTD-%d", round)}},
 			}
-			scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+			scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 				return spyAuthenticator{session: sess}
 			}
 			scenario.executor.programs.supervise = func(spec SupervisedSessionSpec) (int, error) {
@@ -306,7 +307,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 			openErr:     errors.New("open failed"),
 			closeCalled: &closed,
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: sess}
 		}
 		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
@@ -334,7 +335,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 			events:      &events,
 			closeCalled: &closed,
 		}
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
 		scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {

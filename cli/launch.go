@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -200,8 +201,8 @@ func newSessionExecutor() sessionExecutor {
 	}
 }
 
-func launchSelectedSession(request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) error {
-	return newSessionExecutor().run(request, mode, chosen, plan, account, transaction, streams)
+func launchSelectedSession(ctx context.Context, request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) error {
+	return newSessionExecutor().run(ctx, request, mode, chosen, plan, account, transaction, streams)
 }
 
 func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) ([]string, string, error) {
@@ -224,7 +225,9 @@ func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, ac
 		if source.notices.Err != nil {
 			noticeErr = source.notices.Err
 		}
-		auth.FlushNotices(transaction.DrainNotices(), noticeOut, noticeErr)
+		if err := auth.FlushNotices(transaction.DrainNotices(), noticeOut, noticeErr); err != nil {
+			return nil, "", err
+		}
 	}
 	directory, err := source.directory(account.HomeDir, streams.Err)
 	if err != nil {
@@ -232,7 +235,10 @@ func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, ac
 	}
 	var pamEnvironment []string
 	if transaction != nil {
-		pamEnvironment = transaction.Env()
+		pamEnvironment, err = transaction.Env()
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	environment, err := config.BuildGettySessionEnv(config.GettyEnvOptions{
 		LauncherEnv: source.base, Account: account, PamEnvFile: source.pamEnvFile,
@@ -248,7 +254,10 @@ func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, ac
 	return environment, directory, nil
 }
 
-func (executor sessionExecutor) run(request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
+func (executor sessionExecutor) run(ctx context.Context, request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if plan.ExistingX {
 		return executor.programs.switchVT(plan.VT)
 	}
@@ -298,7 +307,7 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 	if plan.Kind == session.X11 {
 		cfg := chosen.Config
 		consoleKit := resolveUseConsoleKit(cfg, environment, executor.programs.lookPath)
-		options := x11.LaunchOptions{
+		options := x11.LaunchOptions{Context: ctx,
 			Bin: plan.Args, Display: plan.Display, VT: plan.VT, ConsoleKit: consoleKit, CKTimeout: cfg.CKTimeout,
 			AltStartX: cfg.AltStartX, StartXLog: cfg.StartXLog, ServerArgs: cfg.ServerArgs, Env: environment, Dir: directory,
 		}
@@ -317,7 +326,7 @@ func (executor sessionExecutor) run(request Selection, mode OperatingMode, chose
 		return nil
 	}
 	if mode == ModeGettyLogin {
-		code, err := executor.programs.supervise(SupervisedSessionSpec{
+		code, err := executor.programs.supervise(SupervisedSessionSpec{Context: ctx,
 			Binary: plan.Binary, Args: plan.Args, Env: environment, Dir: directory, Account: account,
 			Stdin: streams.In, Stdout: streams.Out, Stderr: streams.Err,
 		})

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -19,7 +20,7 @@ type selectionFiles struct {
 type sessionSelector struct {
 	files    selectionFiles
 	discover func(string) ([]session.Session, error)
-	menu     func(string, []string, []string, int, int, string, string) (int, error)
+	menu     func(context.Context, string, []string, []string, int, int, string, string) (int, error)
 }
 
 func newSessionSelector() sessionSelector {
@@ -27,18 +28,21 @@ func newSessionSelector() sessionSelector {
 		files: selectionFiles{home: os.UserHomeDir, loadUser: func(path string, account *config.AccountInfo) (*config.Config, error) {
 			return config.LoadConfigForUser(path, account.HomeDir, account.UID, os.Geteuid() == 0 && account.UID != 0)
 		}, loadState: config.LoadStateForUser},
+		menu: func(ctx context.Context, title string, names, details []string, start, index int, theme, version string) (int, error) {
+			return dialog.ShowMenu(title, names, details, start, index, theme, version, dialog.ContextOption{Context: ctx})
 
-		menu: func(title string, names, details []string, start, index int, theme, version string) (int, error) {
-			return dialog.ShowMenu(title, names, details, start, index, theme, version)
 		},
 	}
 }
 
-func chooseSession(request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
-	return newSessionSelector().choose(request, mode, cfg, account, streams)
+func chooseSession(ctx context.Context, request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+	return newSessionSelector().choose(ctx, request, mode, cfg, account, streams)
 }
 
-func (selector sessionSelector) choose(request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+func (selector sessionSelector) choose(ctx context.Context, request Selection, mode OperatingMode, cfg *config.Config, account *config.AccountInfo, streams Streams) (SessionChoice, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionChoice{}, err
+	}
 	var home string
 	state := &config.State{}
 	if mode == ModeGettyLogin {
@@ -98,7 +102,7 @@ func (selector sessionSelector) choose(request Selection, mode OperatingMode, cf
 			names[i] = session.Name
 			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", session.Name, session.Exec, session.Type, session.Path)
 		}
-		index, err = selector.menu("Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
+		index, err = selector.menu(ctx, "Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
 		if err != nil {
 			return SessionChoice{}, &cmd.ErrExitCode{Code: 2, Err: fmt.Errorf("Selection cancelled or error: %w", err)}
 		}

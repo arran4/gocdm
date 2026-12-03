@@ -3,9 +3,7 @@ package dialog
 import (
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -136,22 +134,24 @@ func buildLoginLayout(form *tview.Form, headerText, clockText, errorMsg *tview.T
 		AddItem(nil, 0, 1, false)
 }
 
-func startClock(app *tview.Application, clockText *tview.TextView) {
-	go func() {
-		for {
-			time.Sleep(1 * time.Second)
-			app.QueueUpdateDraw(func() {
-				clockText.SetText(time.Now().Format("15:04:05 - Jan 02, 2006"))
-			})
+// The legacy form refreshes its clock on redraw rather than owning an
+// unbounded goroutine which can outlive tview's event loop.
+func drawClock(app *tview.Application, clock *tview.TextView) {
+	previous := app.GetBeforeDrawFunc()
+	app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		clock.SetText(time.Now().Format("15:04:05 - Jan 02, 2006"))
+		if previous != nil {
+			return previous(screen)
 		}
-	}()
+		return false
+	})
 }
 
 // ShowLogin displays a login form using tview.
 // Returns the username, password, and error (if cancelled or failed).
 // Options are ScreenOption and ThemeOption; later options of the same type win.
 func ShowLogin(title string, theme string, version string, authFunc func(string, string) error, opts ...any) (string, string, error) {
-	app, rc, err := newDialog(theme, opts)
+	app, rc, ctx, err := newDialog(theme, opts)
 	if err != nil {
 		return "", "", err
 	}
@@ -181,11 +181,10 @@ func ShowLogin(title string, theme string, version string, authFunc func(string,
 		SetTextAlign(tview.AlignCenter).
 		SetDynamicColors(true)
 
-	startClock(app, clockText)
-
 	flex := buildLoginLayout(form, headerText, clockText, errorMsg)
 
 	applyLoginTheme(app, form, flex, headerText, clockText, rc)
+	drawClock(app, clockText)
 
 	versionView := tview.NewTextView().
 		SetText(version).
@@ -213,18 +212,7 @@ func ShowLogin(title string, theme string, version string, authFunc func(string,
 		return event
 	})
 
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		if _, ok := <-sigs; ok {
-			selectionError = fmt.Errorf("cancelled")
-			app.Stop()
-		}
-	}()
-
-	err = app.SetRoot(rootFlex, true).Run()
-	signal.Stop(sigs)
-	close(sigs)
+	err = runDialog(app, rootFlex, ctx)
 
 	if err != nil {
 		return "", "", err

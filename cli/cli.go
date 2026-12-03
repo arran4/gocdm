@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/user"
+	"os/signal"
 	"strconv"
+	"syscall"
 
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/cmd"
@@ -48,6 +50,8 @@ type Selection struct {
 // Later options of the same type win. Operations acquire their own narrow resources.
 func RunSession(request Selection, opts ...any) (result error) {
 	streams := (Streams{}).defaults()
+	ctx := context.Background()
+	hostContext := false
 	process := defaultProcessContext()
 	configure := ConfigurationOperation(loadInvocationConfig)
 	authenticate := AuthenticationOperation(authenticateAccount)
@@ -56,6 +60,12 @@ func RunSession(request Selection, opts ...any) (result error) {
 	execute := ExecutionOperation(launchSelectedSession)
 	for _, raw := range opts {
 		switch option := raw.(type) {
+		case SessionContext:
+			if option.Context == nil {
+				return fmt.Errorf("nil SessionContext option")
+			}
+			ctx = option.Context
+			hostContext = true
 		case Streams:
 			streams = option.defaults()
 		case ProcessContext:
@@ -107,10 +117,18 @@ func RunSession(request Selection, opts ...any) (result error) {
 	if err := validateTTYStreams(request.DryRun, streams, process.IsTerminal); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if mode == ModeGettyLogin && !hostContext {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
 	var account *config.AccountInfo
 	var transaction auth.LoginSession
 	if mode == ModeGettyLogin {
-		account, transaction, err = authenticate(request, cfg, streams)
+		account, transaction, err = authenticate(ctx, request, cfg, streams)
 		if err != nil {
 			return err
 		}
@@ -120,8 +138,14 @@ func RunSession(request Selection, opts ...any) (result error) {
 			}
 		}()
 	}
-	chosen, err := selectSession(request, mode, cfg, account, streams)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	chosen, err := selectSession(ctx, request, mode, cfg, account, streams)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	plan, err := planSession(request, mode, chosen, streams)
@@ -131,7 +155,10 @@ func RunSession(request Selection, opts ...any) (result error) {
 	if request.DryRun {
 		return describeSessionLaunch(streams.Out, plan)
 	}
-	return execute(request, mode, chosen, plan, account, transaction, streams)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return execute(ctx, request, mode, chosen, plan, account, transaction, streams)
 }
 
 // joinSessionCleanup keeps a child exit status while making cleanup failures
@@ -270,16 +297,6 @@ func resolveSessionDirectory(homeDir string, chdir func(string) error, notices i
 // be followed by a valid number, and actually be a character device on the filesystem.
 func isSecureTTYPath(path string) bool {
 	return isSecureTTYPathWithStat(path, os.Stat)
-}
-
-func currentUsername() string {
-	if envUser := os.Getenv("USER"); envUser != "" {
-		return envUser
-	}
-	if u, err := user.Current(); err == nil {
-		return u.Username
-	}
-	return ""
 }
 
 func validateTTYStreams(dryRun bool, streams Streams, isTerminal func(int) bool) error {

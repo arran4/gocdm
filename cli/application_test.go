@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ type ownedTransaction struct {
 func (s *ownedTransaction) Username() string            { return "canonical-user" }
 func (s *ownedTransaction) SetEnv(string, string) error { return nil }
 func (s *ownedTransaction) OpenSession() error          { return nil }
-func (s *ownedTransaction) Env() []string               { return nil }
+func (s *ownedTransaction) Env() ([]string, error)      { return nil, nil }
 func (s *ownedTransaction) DrainNotices() []auth.Notice { return nil }
 func (s *ownedTransaction) CloseSession() error {
 	s.closes++
@@ -44,15 +45,14 @@ func TestApplicationOwnsTransactionAcrossOperations(t *testing.T) {
 				transaction.closeErr = cleanupFailure
 			}
 			account := &config.AccountInfo{Username: "canonical-user", UID: 1001, GID: 1002}
-			err := RunSession(Selection{Mode: ModeSelectLogin},
-				Streams{In: bytes.NewReader(nil), Out: &output, Err: &output},
+			err := RunSession(Selection{Mode: ModeSelectLogin}, SessionContext{Context: context.Background()}, Streams{In: bytes.NewReader(nil), Out: &output, Err: &output},
 				ProcessContext{UID: 0, EUID: 0, SupportsLogin: true, IsTerminal: func(int) bool { return true }},
 				ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
-				AuthenticationOperation(func(Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
+				AuthenticationOperation(func(context.Context, Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
 					events = append(events, "authenticate")
 					return account, transaction, nil
 				}),
-				SelectionOperation(func(Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
+				SelectionOperation(func(context.Context, Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
 					events = append(events, "select")
 					if stage == "selection" {
 						return SessionChoice{}, failure
@@ -66,7 +66,7 @@ func TestApplicationOwnsTransactionAcrossOperations(t *testing.T) {
 					}
 					return LaunchPlan{Kind: "C", Binary: "unused", Args: []string{"unused"}}, nil
 				}),
-				ExecutionOperation(func(_ Selection, _ OperatingMode, _ SessionChoice, _ LaunchPlan, got *config.AccountInfo, tx auth.LoginSession, _ Streams) error {
+				ExecutionOperation(func(_ context.Context, _ Selection, _ OperatingMode, _ SessionChoice, _ LaunchPlan, got *config.AccountInfo, tx auth.LoginSession, _ Streams) error {
 					events = append(events, "execute")
 					if got != account || tx != transaction {
 						t.Fatal("authenticated ownership was lost")
@@ -121,20 +121,19 @@ func TestApplicationOwnsTransactionAcrossOperations(t *testing.T) {
 func TestApplicationUserModeNeverAuthenticates(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer
-	err := RunSession(Selection{Mode: ModeSelectUser, DryRun: true},
-		Streams{Out: &output},
+	err := RunSession(Selection{Mode: ModeSelectUser, DryRun: true}, SessionContext{Context: context.Background()}, Streams{Out: &output},
 		ConfigurationOperation(func(Selection, OperatingMode) (*config.Config, error) { return config.DefaultConfig(), nil }),
-		AuthenticationOperation(func(Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
+		AuthenticationOperation(func(context.Context, Selection, *config.Config, Streams) (*config.AccountInfo, auth.LoginSession, error) {
 			t.Fatal("ordinary selector authenticated")
 			return nil, nil, nil
 		}),
-		SelectionOperation(func(Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
+		SelectionOperation(func(context.Context, Selection, OperatingMode, *config.Config, *config.AccountInfo, Streams) (SessionChoice, error) {
 			return SessionChoice{}, nil
 		}),
 		PlanningOperation(func(Selection, OperatingMode, SessionChoice, Streams) (LaunchPlan, error) {
 			return LaunchPlan{Kind: "C", Args: []string{"console", "argument"}}, nil
 		}),
-		ExecutionOperation(func(Selection, OperatingMode, SessionChoice, LaunchPlan, *config.AccountInfo, auth.LoginSession, Streams) error {
+		ExecutionOperation(func(context.Context, Selection, OperatingMode, SessionChoice, LaunchPlan, *config.AccountInfo, auth.LoginSession, Streams) error {
 			t.Fatal("dry-run executed")
 			return nil
 		}),

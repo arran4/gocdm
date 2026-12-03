@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"io"
 
 	"github.com/arran4/gocdm/config"
@@ -8,6 +9,7 @@ import (
 
 // SupervisedSessionSpec describes a child session process managed under a PAM login supervisor.
 type SupervisedSessionSpec struct {
+	Context context.Context
 	Binary  string
 	Args    []string
 	Env     []string

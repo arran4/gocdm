@@ -2,7 +2,7 @@ package cli
 
 import (
 	"bytes"
-	"io"
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -420,17 +420,14 @@ func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 	scenario.process.IsTerminal = func(int) bool { return true }
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		t.Fatal("NewAuthenticator must not be called in post-login autostart mode")
 		return nil
 	}
-	scenario.authentication.prompt = func(io.Reader, io.Writer) (string, string, error) {
-		t.Fatal("PromptCredentials must not be called in post-login autostart mode")
-		return "", "", nil
-	}
-	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
+
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
 		t.Fatal("TuiPromptCredentials must not be called in post-login autostart mode")
-		return "", "", nil
+		return &testConversation{responses: []string{"", ""}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 
@@ -465,9 +462,9 @@ type countingAuthenticator struct {
 	calls *int
 }
 
-func (a countingAuthenticator) Authenticate(username, password string) (auth.LoginSession, error) {
+func (a countingAuthenticator) AuthenticateConversation(conversation auth.Conversation, _ string) (auth.LoginSession, error) {
 	*a.calls++
-	return mockLoginSession{}, nil
+	return (mockAuthenticator{}).AuthenticateConversation(conversation, "")
 }
 
 func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
@@ -503,12 +500,12 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	scenario.process.IsTerminal = func(int) bool { return true }
 
 	authCalls := 0
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		return countingAuthenticator{calls: &authCalls}
 	}
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		err := authFunc("demo", "secret")
-		return "demo", "secret", err
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+
+		return &testConversation{responses: []string{"demo", "secret"}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 
@@ -579,7 +576,7 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 	scenario.process.EUID = 0
 	scenario.process.ReadLoginUID = func() (uint32, bool) { return unsetLoginUID, true }
 	scenario.process.IsTerminal = func(int) bool { return true }
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		t.Fatal("NewAuthenticator must not be called with -login=false")
 		return nil
 	}
@@ -610,17 +607,14 @@ func TestRunNonRootExplicitLoginFailsBeforeAuth(t *testing.T) {
 
 	scenario.process.UID = 1000
 	scenario.process.EUID = 1000
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		t.Fatal("NewAuthenticator must not be called when non-root -login is rejected")
 		return nil
 	}
-	scenario.authentication.prompt = func(io.Reader, io.Writer) (string, string, error) {
-		t.Fatal("PromptCredentials must not be called when non-root -login is rejected")
-		return "", "", nil
-	}
-	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
+
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
 		t.Fatal("TuiPromptCredentials must not be called when non-root -login is rejected")
-		return "", "", nil
+		return &testConversation{responses: []string{"", ""}}, nil
 	}
 
 	var outputBuffer bytes.Buffer

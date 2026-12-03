@@ -1,0 +1,2 @@
+entered-user
+visible-challenge

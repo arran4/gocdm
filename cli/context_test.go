@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,8 +47,8 @@ func (s *spyLoginSession) OpenSession() error {
 	return s.openErr
 }
 
-func (s *spyLoginSession) Env() []string {
-	return s.pamEnv
+func (s *spyLoginSession) Env() ([]string, error) {
+	return s.pamEnv, nil
 }
 
 func (s *spyLoginSession) DrainNotices() []auth.Notice {
@@ -74,9 +75,16 @@ type spyAuthenticator struct {
 	session auth.LoginSession
 }
 
-func (a spyAuthenticator) Authenticate(username, password string) (auth.LoginSession, error) {
+func (a spyAuthenticator) AuthenticateConversation(conversation auth.Conversation, _ string) (auth.LoginSession, error) {
+	username, _, err := testConversationCredentials(conversation)
+	if err != nil {
+		return nil, err
+	}
 	if a.events != nil {
 		*a.events = append(*a.events, "auth")
+	}
+	if session, ok := a.session.(*spyLoginSession); ok && session.username == "" {
+		session.username = username
 	}
 	return a.session, nil
 }
@@ -151,11 +159,11 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 		discoveredHome = userHome
 		return []session.Session{{Name: "alice-zsh", Exec: "/bin/zsh", Type: "C"}}, nil
 	}
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		return spyAuthenticator{session: &spyLoginSession{pamEnv: []string{"XDG_RUNTIME_DIR=/run/user/1001"}}}
 	}
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		return "alice", "pw", authFunc("alice", "pw")
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return &testConversation{responses: []string{"alice", "pw"}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return file, nil }
 
@@ -229,11 +237,11 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 	}
 
 	var events []string
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		return spyAuthenticator{events: &events, session: &spyLoginSession{events: &events}}
 	}
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		return "alice", "pw", authFunc("alice", "pw")
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return &testConversation{responses: []string{"alice", "pw"}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
 	scenario.executor.prepareTTY = func(acct *config.AccountInfo) (TTYCleanup, string, error) {
@@ -301,11 +309,11 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 		return spyAuthenticator{session: &spyLoginSession{}}
 	}
-	scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-		return "alice", "pw", authFunc("alice", "pw")
+	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+		return &testConversation{responses: []string{"alice", "pw"}}, nil
 	}
 	scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
 	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, selection config.State) error {
@@ -357,11 +365,11 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		}
 
 		var closed bool
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: &spyLoginSession{closeCalled: &closed}}
 		}
-		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-			return "ghost", "pw", authFunc("ghost", "pw")
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+			return &testConversation{responses: []string{"ghost", "pw"}}, nil
 		}
 		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {
 			t.Fatal("RunSupervisedSessionFn must not be called when account lookup fails")
@@ -400,11 +408,11 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 		}
 
 		var closed bool
-		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator {
 			return spyAuthenticator{session: &spyLoginSession{closeCalled: &closed}}
 		}
-		scenario.authentication.tui = func(title, theme, version string, authFunc func(string, string) error) (string, string, error) {
-			return "alice", "pw", authFunc("alice", "pw")
+		scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
+			return &testConversation{responses: []string{"alice", "pw"}}, nil
 		}
 		scenario.planner.lookPath = func(file string) (string, error) { return "/bin/" + file, nil }
 		scenario.executor.programs.supervise = func(SupervisedSessionSpec) (int, error) {

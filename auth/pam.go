@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -43,12 +44,21 @@ func (a *pamTxAdapter) GetItemUser() (string, error) {
 }
 
 func (a *pamTxAdapter) Authenticate() error {
-	return a.tx.Authenticate(0)
+	err := a.tx.Authenticate(0)
+	if errors.Is(err, pam.ErrAuth) || errors.Is(err, pam.ErrUserUnknown) {
+		return errors.Join(ErrAuthenticationRejected, err)
+	}
+	return err
 }
 
 func (a *pamTxAdapter) AcctMgmt() error {
-	return a.tx.AcctMgmt(0)
+	err := a.tx.AcctMgmt(0)
+	if errors.Is(err, pam.ErrNewAuthtokReqd) {
+		return errors.Join(ErrNewAuthTokenRequired, err)
+	}
+	return err
 }
+func (a *pamTxAdapter) ChangeAuthToken() error { return a.tx.ChangeAuthTok(pam.ChangeExpiredAuthtok) }
 
 func (a *pamTxAdapter) PutEnv(nameval string) error {
 	return a.tx.PutEnv(nameval)
@@ -96,18 +106,32 @@ func mapPamStyle(style pam.Style) (pamConvStyle, bool) {
 	}
 }
 
-func (a *pamAuthenticator) Authenticate(username, password string) (LoginSession, error) {
-	return runPAMAuthenticate(username, password, getTTY(), func(conv func(pamConvStyle, string) (string, error)) (pamHandle, error) {
-		tx, err := pam.StartFunc(a.Service, username, func(style pam.Style, msg string) (string, error) {
+func NewPAMConversationAuthenticator(service string) ConversationAuthenticator {
+	if service == "" {
+		service = "login"
+	}
+	return &pamAuthenticator{Service: service}
+}
+
+func (a *pamAuthenticator) start(username string) func(func(pamConvStyle, string) (string, error)) (pamHandle, error) {
+	return func(converse func(pamConvStyle, string) (string, error)) (pamHandle, error) {
+		transaction, err := pam.StartFunc(a.Service, username, func(style pam.Style, message string) (string, error) {
 			mapped, ok := mapPamStyle(style)
 			if !ok {
-				return "", fmt.Errorf("unsupported PAM style: %v", style)
+				return converse(pamConvStyle(-1), message)
 			}
-			return conv(mapped, msg)
+			return converse(mapped, message)
 		})
 		if err != nil {
 			return nil, err
 		}
-		return &pamTxAdapter{tx: tx}, nil
-	})
+		return &pamTxAdapter{tx: transaction}, nil
+	}
+}
+
+func (a *pamAuthenticator) Authenticate(username, password string) (LoginSession, error) {
+	return runPAMAuthenticate(username, password, getTTY(), a.start(username))
+}
+func (a *pamAuthenticator) AuthenticateConversation(conversation Conversation, tty string) (LoginSession, error) {
+	return runPAMConversation(conversation, tty, a.start(""))
 }

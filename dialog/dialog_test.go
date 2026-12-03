@@ -107,11 +107,14 @@ func TestIndependentMenus(t *testing.T) {
 func TestDialogOptionsAndThemeFailures(t *testing.T) {
 	first := &DialogRC{Strings: map[string]string{"title": "first"}}
 	last := &DialogRC{Strings: map[string]string{"title": "last"}}
-	_, theme, err := newDialog("unopened-theme", []any{ThemeOption{Theme: first}, ThemeOption{Theme: last}})
+	app, theme, _, err := newDialog("unopened-theme", []any{ThemeOption{Theme: first}, ThemeOption{Theme: last}, ScreenOption{Screen: tcell.NewSimulationScreen("UTF-8")}})
+	if app != nil {
+		defer app.Stop()
+	}
 	if err != nil || theme != last {
 		t.Fatalf("theme=%v error=%v", theme, err)
 	}
-	if _, _, err := newDialog("", []any{true}); err == nil {
+	if _, _, _, err := newDialog("", []any{true}); err == nil {
 		t.Fatal("expected unsupported option error")
 	}
 	if _, err := ShowMenu("", nil, nil, 0, 0, "missing-theme", ""); !errors.Is(err, os.ErrNotExist) {
