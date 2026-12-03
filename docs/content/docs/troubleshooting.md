@@ -24,6 +24,18 @@ login services. Review output for personal information and credentials before sh
 | Home unavailable | Check the account's home and access rights. The development launcher warns when falling back to `/`. |
 | Login loop | Use the recovery console and follow [recovery](../recovery/). |
 
+## Read preparation diagnostics
+
+On development builds, `-debug-env` emits JSON during actual session preparation.
+It reports the mode, session kind, numeric account IDs and their source. Known
+environment names report presence, duplicates and limited syntax checks; values
+and unknown names are withheld. `relative_path` or `control_characters` can help
+locate a malformed setting without printing its contents.
+
+These checks do not establish that a runtime directory, D-Bus session or desktop
+is usable. Inspect the relevant session logs as well. Numeric IDs and configuration
+paths can still be personal information; review the report before sharing it.
+
 For systemd getty tests, inspect `journalctl -u getty@tty2.service` from your recovery
 session. In a successfully launched desktop, inspect `loginctl session-status` and
 `loginctl list-sessions`. On other systems use the equivalent PAM/session logs.

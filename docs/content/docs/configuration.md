@@ -30,6 +30,19 @@ Commands support quoted arguments, not arbitrary shell evaluation, redirection o
 command substitution. Use an executable script when a session needs more setup.
 Omit `binlist` to discover installed desktop entries and registered shells.
 
+## Remember a selection
+
+Development builds save a stable session key alongside its display name in
+`~/.config/gocdm/state.json`. Renaming a label or reordering configured entries
+therefore keeps the same selected command. Identical configured commands of the
+same kind appear once; entries with the same label and different commands remain
+separate choices.
+
+Older name-only state selects a session only when the label is unique. A duplicate
+legacy label or a saved key which is no longer available uses the first displayed
+entry. There is no manual state migration step. Inspect ownership and symlinks if
+state cannot be saved; GoCDM does not recursively repair a user's files.
+
 ## Appearance and X11 settings
 
 `dialogrc` points to a theme file, for example an installed file under

@@ -8,6 +8,13 @@ Install a desktop or shell independently of GoCDM. With no explicit `binlist`, G
 looks for user X scripts, user desktop entries, system desktop entries, legacy X11
 scripts and shells registered in `/etc/shells`.
 
+A user desktop entry takes precedence over the system entry with the same filename
+and session kind. A hidden user override also hides the corresponding system entry.
+Different desktop entries can share a display label; their saved identities remain
+separate. Discovery order is repeatable, including equal labels. Missing optional
+sources are normal; an unreadable source is reported, and invalid desktop entries
+produce a diagnostic identifying the file to inspect.
+
 ## Console shells
 
 In direct getty mode, a selected bare registered shell runs as a login shell in the
