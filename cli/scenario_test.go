@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"strings"
 	"testing"
 
 	"github.com/arran4/gocdm/auth"

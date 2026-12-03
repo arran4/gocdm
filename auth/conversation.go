@@ -100,7 +100,7 @@ func (conversation *ConsoleConversation) Prompt(prompt Prompt) (string, error) {
 		if err != nil || newlineErr != nil {
 			return "", errors.Join(err, newlineErr)
 		}
-		return response, errors.Join(err, newlineErr)
+		return response, nil
 	}
 	if _, err := fmt.Fprint(conversation.output, prompt.Text); err != nil {
 		return "", err
