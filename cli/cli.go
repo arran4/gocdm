@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -96,76 +95,35 @@ func runInternalSaveState(exit func(int)) {
 	exit(0)
 }
 
-func Run(args []string, exit func(int)) {
-	if os.Getenv("GOCDM_INTERNAL_SAVE_STATE") == "1" {
-		runInternalSaveState(exit)
-		return
+// Selection contains the application inputs after command parsing.
+// ConsoleLogin selects the line-oriented adapter; the default uses the TUI.
+type Selection struct {
+	ConfigPath   string
+	Mode         ModeSelection
+	DryRun       bool
+	ForceMenu    bool
+	ConsoleLogin bool
+	PAMService   string
+	DebugEnv     bool
+}
+
+// RunSession selects and launches a session. Parsing belongs to the generated CLI.
+func RunSession(request Selection, exit func(int)) {
+	configPath := request.ConfigPath
+	modeSel := request.Mode
+	if modeSel == "" {
+		modeSel = ModeAuto
 	}
-
-	fs := flag.NewFlagSet("gocdm", flag.ContinueOnError)
-	configPathFlag := fs.String("config", "", "Path to config file")
-	dryRun := fs.Bool("dry-run", false, "Dry run mode (print command instead of executing)")
-	forceMenu := fs.Bool("menu", false, "Force menu display even if only one session is found")
-	showVersion := fs.Bool("version", false, "Show version information")
-	loginMode := fs.Bool("login", false, "Prompt for username/password and authenticate with PAM")
-	modeFlag := fs.String("mode", string(ModeAuto), "Operating mode: auto, login (getty), or user (autostart)")
-	tuiLogin := fs.Bool("tui-login", true, "Use TUI for login prompt (when -login is enabled)")
-	pamService := fs.String("pam-service", "login", "PAM service name used with -login")
-	debugEnv := fs.Bool("debug-env", false, "Print session environment before exec (redacts sensitive values)")
-
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			exit(0)
-		} else {
-			exit(2)
-		}
-		return
+	if request.PAMService == "" {
+		request.PAMService = "login"
 	}
-
-	if *showVersion {
-		fmt.Printf("gocdm version %s\n", Version)
-		exit(0)
-		return
-	}
-
-	var modeFlagSet, loginFlagSet bool
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "mode":
-			modeFlagSet = true
-		case "login":
-			loginFlagSet = true
-		}
-	})
-
-	modeSel, err := ResolveModeSelection(modeFlagSet, *modeFlag, loginFlagSet, *loginMode)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		exit(2)
-		return
-	}
-
-	var configPath string
-	if *configPathFlag != "" && fs.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "cannot use both positional config path and -config; use one source")
-		exit(2)
-		return
-	}
-
-	opMode, _, err := ResolveOperatingMode(modeSel, defaultProcessContext(), *dryRun)
+	opMode, _, err := ResolveOperatingMode(modeSel, defaultProcessContext(), request.DryRun)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		exit(1)
 		return
 	}
 	isLoginMode := opMode == ModeGettyLogin
-
-	if *configPathFlag != "" {
-		configPath = *configPathFlag
-	} else if fs.NArg() > 0 {
-		// Backward compatibility: first positional argument is config path
-		configPath = fs.Arg(0)
-	}
 
 	var cfg *config.Config
 	if isLoginMode {
@@ -179,7 +137,7 @@ func Run(args []string, exit func(int)) {
 		return
 	}
 
-	if err := validateTTY(*dryRun); err != nil {
+	if err := validateTTY(request.DryRun); err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		exit(1)
 		return
@@ -193,7 +151,7 @@ func Run(args []string, exit func(int)) {
 	)
 
 	if isLoginMode {
-		authenticator := NewAuthenticator(*pamService)
+		authenticator := NewAuthenticator(request.PAMService)
 		var promptedUser, password string
 
 		authWrapper := func(user, pass string) error {
@@ -204,7 +162,7 @@ func Run(args []string, exit func(int)) {
 			return authErr
 		}
 
-		if *tuiLogin {
+		if !request.ConsoleLogin {
 			var tuiErr error
 			promptedUser, password, tuiErr = TuiPromptCredentials("Console Display Manager - Login", cfg.DialogRC, Version, authWrapper)
 			_ = password
@@ -283,7 +241,7 @@ func Run(args []string, exit func(int)) {
 
 	var selectedIdx int
 	// Show menu if more than 1 session OR forceMenu is true
-	if len(sessions) == 1 && !*forceMenu {
+	if len(sessions) == 1 && !request.ForceMenu {
 		selectedIdx = 0
 	} else {
 		optionNames := make([]string, len(sessions))
@@ -378,7 +336,7 @@ func Run(args []string, exit func(int)) {
 			fmt.Fprintf(os.Stderr, "Warning: Failed to save state: %v\n", err)
 		}
 
-		if *debugEnv {
+		if request.DebugEnv {
 			fmt.Print(formatDebugEnv(env))
 		}
 		return env, sessionCwd, ttyCleanup, true
@@ -398,7 +356,7 @@ func Run(args []string, exit func(int)) {
 				fmt.Fprintf(os.Stderr, "Warning: Failed to save state: %v\n", err)
 			}
 		}
-		if *debugEnv {
+		if request.DebugEnv {
 			fmt.Print(formatDebugEnv(env))
 		}
 		return env
@@ -441,7 +399,7 @@ func Run(args []string, exit func(int)) {
 		bin := parts[0]
 		cmdArgs := parts[1:]
 
-		if *dryRun {
+		if request.DryRun {
 			fmt.Printf("Dry run: would execute Wayland program: %s %v\n", bin, cmdArgs)
 			closeLoginSession(loginSession)
 			return
@@ -486,7 +444,7 @@ func Run(args []string, exit func(int)) {
 			return
 		}
 
-		if *dryRun {
+		if request.DryRun {
 			fmt.Printf("Dry run: would execute console program: %s %v\n", parts[0], parts[1:])
 			if isLoginMode && len(parts) == 1 && (selectedSession.IsShell || session.IsRegisteredShell(parts[0], parts[0], ShellsFilePath)) {
 				fmt.Printf("Dry run: login shell argv[0]=%s\n", "-"+filepath.Base(parts[0]))
@@ -534,7 +492,7 @@ func Run(args []string, exit func(int)) {
 		if cfg.LockTTY && x11.IsDisplayActive(cfg.Display) {
 			vt, err := x11.GetVT(cfg.XTTY, cfg.Display)
 			if err != nil {
-				if *dryRun {
+				if request.DryRun {
 					fmt.Fprintf(os.Stderr, "Dry run warning: Failed to get VT for locktty: %v. Assuming VT7.\n", err)
 					vt = "7"
 				} else {
@@ -545,7 +503,7 @@ func Run(args []string, exit func(int)) {
 				}
 			}
 
-			if *dryRun {
+			if request.DryRun {
 				fmt.Printf("Dry run: would switch to existing X session on display :%d VT%s\n", cfg.Display, vt)
 				closeLoginSession(loginSession)
 				return
@@ -566,7 +524,7 @@ func Run(args []string, exit func(int)) {
 		// Find free display
 		display, err := x11.FindFreeDisplay()
 		if err != nil {
-			if *dryRun {
+			if request.DryRun {
 				fmt.Fprintf(os.Stderr, "Dry run warning: Failed to find free display (likely no X running or tools missing): %v. Assuming :0.\n", err)
 				display = 0
 			} else {
@@ -579,7 +537,7 @@ func Run(args []string, exit func(int)) {
 
 		vt, err := x11.GetVT(cfg.XTTY, display)
 		if err != nil {
-			if *dryRun {
+			if request.DryRun {
 				fmt.Fprintf(os.Stderr, "Dry run warning: Failed to get VT: %v. Assuming VT7.\n", err)
 				vt = "7"
 			} else {
@@ -598,7 +556,7 @@ func Run(args []string, exit func(int)) {
 			return
 		}
 
-		if *dryRun {
+		if request.DryRun {
 			fmt.Printf("Dry run: would launch X session: %v on display :%d VT%s\n", parts, display, vt)
 			fmt.Printf("X server args: %v\n", cfg.ServerArgs)
 			closeLoginSession(loginSession)

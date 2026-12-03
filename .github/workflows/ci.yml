@@ -12,7 +12,6 @@ on:
       - 'test-*'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
-    branches: [main, master]
   release:
     types: [published]
   workflow_dispatch:
@@ -246,7 +245,13 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
       - name: Test
-        run: go test ./... -v
+        run: |
+          go test -race ./...
+          go test -tags=nopam ./...
+      - name: Verify pinned CLI generation
+        run: |
+          go generate ./internal/generate
+          git diff --exit-code -- cmd
 
   go-vet:
     name: Go vet

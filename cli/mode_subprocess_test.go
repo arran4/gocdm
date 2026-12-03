@@ -35,6 +35,7 @@ func cleanSubprocessEnv(homeDir string) []string {
 func runCompiledGoCDM(t *testing.T, bin string, homeDir string, extraEnv []string, args ...string) (string, string, int) {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
+	cmd.Dir = homeDir
 	cmd.Env = append(cleanSubprocessEnv(homeDir), extraEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -124,12 +125,12 @@ func TestCompiledSubprocessOperatingModes(t *testing.T) {
 		}
 	})
 
-	t.Run("-version without TTY exits 0", func(t *testing.T) {
-		stdout, stderr, code := runCompiledGoCDM(t, bin, tmpDir, nil, "-version")
+	t.Run("version without TTY exits 0", func(t *testing.T) {
+		stdout, stderr, code := runCompiledGoCDM(t, bin, tmpDir, nil, "version")
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0; stdout=%q stderr=%q", code, stdout, stderr)
 		}
-		if !strings.Contains(stdout, "gocdm version ") {
+		if !strings.Contains(stdout, "Version: ") {
 			t.Fatalf("expected version output, got stdout=%q stderr=%q", stdout, stderr)
 		}
 	})

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -478,7 +477,7 @@ func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 	}
 
 	exited := false
-	Run([]string{"-config", configPath}, func(c int) {
+	RunSession(Selection{ConfigPath: configPath}, func(c int) {
 		exited = true
 		t.Fatalf("unexpected exit(%d)", c)
 	})
@@ -612,7 +611,7 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 
 	exited := false
 	code := -1
-	Run([]string{"-config", configPath}, func(c int) {
+	RunSession(Selection{ConfigPath: configPath}, func(c int) {
 		exited = true
 		code = c
 	})
@@ -694,7 +693,7 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	Run([]string{"-config", configPath, "-login=false"}, func(c int) {
+	RunSession(Selection{ConfigPath: configPath, Mode: ModeSelectUser}, func(c int) {
 		t.Fatalf("unexpected exit(%d)", c)
 	})
 	if !execCalled {
@@ -740,7 +739,7 @@ func TestRunNonRootExplicitLoginFailsBeforeAuth(t *testing.T) {
 
 	exited := false
 	code := -1
-	Run([]string{"-login"}, func(c int) { exited = true; code = c })
+	RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 	_ = w.Close()
 	out, _ := io.ReadAll(r)
 
@@ -749,46 +748,5 @@ func TestRunNonRootExplicitLoginFailsBeforeAuth(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "requires root privileges") {
 		t.Fatalf("expected root privileges diagnostic on stderr, got %q", string(out))
-	}
-}
-
-func TestRunModeFlagErrors(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    []string
-		wantErr string
-	}{
-		{
-			name:    "conflicting login and mode user",
-			args:    []string{"-login", "-mode=user"},
-			wantErr: "conflicting mode flags",
-		},
-		{
-			name:    "invalid mode value",
-			args:    []string{"-mode=bogus"},
-			wantErr: fmt.Sprintf("invalid -mode %q", "bogus"),
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			oldStderr := os.Stderr
-			r, w, _ := os.Pipe()
-			os.Stderr = w
-			defer func() { os.Stderr = oldStderr }()
-
-			exited := false
-			code := -1
-			Run(tc.args, func(c int) { exited = true; code = c })
-			_ = w.Close()
-			out, _ := io.ReadAll(r)
-
-			if !exited || code != 2 {
-				t.Fatalf("expected exit(2), got exited=%v code=%d", exited, code)
-			}
-			if !strings.Contains(string(out), tc.wantErr) {
-				t.Fatalf("expected stderr containing %q, got %q", tc.wantErr, string(out))
-			}
-		})
 	}
 }

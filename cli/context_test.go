@@ -225,7 +225,7 @@ func TestGettyLoginUsesAuthenticatedUserConfigAndSessionsNotRoots(t *testing.T) 
 
 	var exited bool
 	var exitCode int
-	Run([]string{"-login"}, func(c int) { exited = true; exitCode = c })
+	RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; exitCode = c })
 
 	if !exited || exitCode != 0 {
 		t.Fatalf("expected exit(0), got exited=%v code=%d", exited, exitCode)
@@ -304,7 +304,7 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 
 	var exited bool
 	var exitCode int
-	Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; exitCode = c })
+	RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
 
 	if !exited || exitCode != 0 {
 		t.Fatalf("expected exit(0), got exited=%v code=%d", exited, exitCode)
@@ -374,7 +374,7 @@ func TestGettyLoginMissingHomeFallsBackToRootDir(t *testing.T) {
 
 	var exited bool
 	var exitCode int
-	Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; exitCode = c })
+	RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; exitCode = c })
 	_ = w.Close()
 	errOut, _ := io.ReadAll(r)
 
@@ -421,7 +421,7 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 
 		exited := false
 		code := -1
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 {
 			t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 		}
@@ -465,7 +465,7 @@ func TestGettyLoginFailuresCloseSessionAndNeverFallbackToRootEnv(t *testing.T) {
 
 		exited := false
 		code := -1
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 {
 			t.Fatalf("expected exit(1), got exited=%v code=%d", exited, code)
 		}
@@ -513,7 +513,7 @@ func TestUserSessionModePreservesInheritedEnvAndCWD(t *testing.T) {
 		return nil
 	}
 
-	Run([]string{"-mode=user", "-config", cfgPath}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
+	RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
 
 	envMap := config.EnvSliceToMap(capturedEnv)
 	if envMap["USER_CUSTOM_TOKEN"] != "keep-me" {

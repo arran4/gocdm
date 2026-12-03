@@ -639,7 +639,7 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login"}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("expected exit(0) and PAM close, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -684,7 +684,7 @@ func TestCliRunConsoleShellGettyVsUserMode(t *testing.T) {
 			return nil
 		}
 
-		Run([]string{"-mode=user"}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
+		RunSession(Selection{Mode: ModeSelectUser}, func(c int) { t.Fatalf("unexpected exit(%d)", c) })
 		if gotBinary != "/usr/bin/zsh" || !reflect.DeepEqual(gotArgs, []string{"/usr/bin/zsh"}) {
 			t.Fatalf("expected non-login zsh invocation in user mode, got binary=%q args=%v", gotBinary, gotArgs)
 		}
