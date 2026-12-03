@@ -240,7 +240,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 
 		if !exited || code != 17 {
 			t.Fatalf("expected child exit code 17, got exited=%v code=%d", exited, code)
@@ -291,7 +291,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 			}
 			var exited bool
 			var code int
-			Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+			RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 			if !exited || code != 0 || !closed {
 				t.Fatalf("round %d failed: exited=%v code=%d closed=%v", round, exited, code, closed)
 			}
@@ -317,7 +317,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 		}
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 || !closed {
 			t.Fatalf("expected exit(1) and closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -359,7 +359,7 @@ func TestCliRunPAMNoticesRepeatedLoginsAndExitCleanup(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", xCfg}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: xCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed || !launchOptsUsed {
 			t.Fatalf("X supervision failed: exited=%v code=%d closed=%v launchOptsUsed=%v", exited, code, closed, launchOptsUsed)
 		}
@@ -376,7 +376,7 @@ func TestRunInternalSaveStateRefusesRoot(t *testing.T) {
 
 	var exited bool
 	var code int
-	Run(nil, func(c int) { exited = true; code = c })
+	runInternalSaveState(func(c int) { exited = true; code = c })
 	if !exited || code != 1 {
 		t.Fatalf("expected root internal state write to exit(1), got exited=%v code=%d", exited, code)
 	}

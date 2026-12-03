@@ -295,7 +295,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", emptyCfg}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("Plasma Wayland launch failed: exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -378,7 +378,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", emptyCfg}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 23 || !closed {
 			t.Fatalf("expected exit(23) and PAM closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -403,7 +403,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 		}
 		exited = false
 		code = -1
-		Run([]string{"-login", "-config", emptyCfg}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed2 {
 			t.Fatalf("subsequent login failed: exited=%v code=%d closed=%v", exited, code, closed2)
 		}
@@ -519,7 +519,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("X11 getty launch failed: exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -589,7 +589,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", cfgPath}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 || !closed {
 			t.Fatalf("expected X11 failure exit(1) and PAM closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -619,7 +619,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 
 		var exited bool
 		var code int
-		Run([]string{"-login", "-config", sameVTCfg}, func(c int) { exited = true; code = c })
+		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: sameVTCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("expected clean exit on same-VT X11 launch, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -661,7 +661,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		}
 
 		var exited bool
-		Run([]string{"-mode=user", "-config", cfgPath}, func(int) { exited = true })
+		RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
 		if exited {
 			t.Fatal("did not expect non-zero exit in user mode X11 launch")
 		}
@@ -694,7 +694,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 			waylandEnv = env
 			return nil
 		}
-		Run([]string{"-mode=user", "-config", cfgPath}, func(int) { exited = true })
+		RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
 		if waylandBinary != filepath.Join(binDir, "plasma-dbus-run-session-if-needed") {
 			t.Fatalf("unexpected user-mode Wayland binary %q, args=%#v", waylandBinary, waylandArgs)
 		}

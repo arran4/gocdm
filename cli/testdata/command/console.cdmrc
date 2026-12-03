@@ -1,0 +1,3 @@
+binlist=("echo selected")
+namelist=("Console test")
+flaglist=("C")

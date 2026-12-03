@@ -32,38 +32,6 @@ func (m mockAuthenticator) Authenticate(username, password string) (auth.LoginSe
 	}
 	return mockLoginSession{}, nil
 }
-func TestRunHelp(t *testing.T) {
-	exited := false
-	code := -1
-	mockExit := func(c int) {
-		exited = true
-		code = c
-	}
-	// We can't prevent flag from printing to stderr, but we can verify exit code.
-	Run([]string{"-help"}, mockExit)
-	if !exited {
-		t.Error("Expected exit(0) for -help, but did not exit")
-	}
-	if code != 0 {
-		// Note: flag.PrintDefaults() is called but we return exit(0) manually in our code for ErrHelp
-		t.Errorf("Expected exit code 0 for -help, got %d", code)
-	}
-}
-func TestRunVersion(t *testing.T) {
-	exited := false
-	code := -1
-	mockExit := func(c int) {
-		exited = true
-		code = c
-	}
-	Run([]string{"-version"}, mockExit)
-	if !exited {
-		t.Error("Expected exit(0) for -version, but did not exit")
-	}
-	if code != 0 {
-		t.Errorf("Expected exit code 0 for -version, got %d", code)
-	}
-}
 func TestValidateTTYNonDryRunRequiresTerminal(t *testing.T) {
 	original := IsTerminal
 	t.Cleanup(func() { IsTerminal = original })
@@ -133,7 +101,7 @@ func TestRunDryRunNoSessions(t *testing.T) {
 		exited = true
 		code = c
 	}
-	Run([]string{"-dry-run"}, mockExit)
+	RunSession(Selection{DryRun: true}, mockExit)
 	// Since there are no sessions, it should exit(1) with "No sessions found."
 	if !exited {
 		t.Error("Expected exit(1) for no sessions, but did not exit")
@@ -143,52 +111,6 @@ func TestRunDryRunNoSessions(t *testing.T) {
 	}
 }
 
-func TestRunConfigPrecedenceRejectsMixedSources(t *testing.T) {
-	mockEnvFiles(t)
-	tmpDir := t.TempDir()
-	cfg := tmpDir + "/cdmrc"
-	if err := os.WriteFile(cfg, []byte("countfrom=1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = oldStderr }()
-
-	exited := false
-	code := -1
-	Run([]string{"-config", cfg, cfg}, func(c int) { exited = true; code = c })
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
-
-	if !exited || code != 2 {
-		t.Fatalf("expected exit(2), got exited=%v code=%d", exited, code)
-	}
-	if !strings.Contains(string(out), "cannot use both positional config path and -config") {
-		t.Fatalf("expected mixed-source precedence error, got %q", string(out))
-	}
-}
-
-func TestRunUnknownFlag(t *testing.T) {
-	exited := false
-	code := -1
-	mockExit := func(c int) {
-		exited = true
-		code = c
-	}
-	// Silence stderr for this test as flag.Parse prints error
-	// But flag.NewFlagSet uses os.Stderr by default.
-	// We can't change it easily without returning the fs from a helper function, or modifying run signature.
-	// Let's just accept the output or ignore it.
-	Run([]string{"-unknown-flag"}, mockExit)
-	if !exited {
-		t.Error("Expected exit(2) for unknown flag, but did not exit")
-	}
-	if code != 2 {
-		t.Errorf("Expected exit code 2 for unknown flag, got %d", code)
-	}
-}
 func TestRunLoginModePromptFailure(t *testing.T) {
 	mockEnvFiles(t)
 	mockUnsupported(t)
@@ -222,7 +144,7 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	defer func() { os.Stderr = oldStderr }()
 	exited := false
 	code := -1
-	Run([]string{"-config", configPath, "-dry-run", "-login"}, func(c int) { exited = true; code = c })
+	RunSession(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 	_ = w.Close()
 	out, _ := io.ReadAll(r)
 	if !exited || code != 1 {
@@ -266,7 +188,7 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	defer func() { os.Stderr = oldStderr }()
 	exited := false
 	code := -1
-	Run([]string{"-config", configPath, "-dry-run", "-login"}, func(c int) { exited = true; code = c })
+	RunSession(Selection{ConfigPath: configPath, DryRun: true, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 	_ = w.Close()
 	out, _ := io.ReadAll(r)
 	if !exited || code != 1 {
@@ -373,7 +295,7 @@ flaglist=("C")`
 	}
 	exited := false
 	code := -1
-	Run([]string{"-config", configPath, "-login"}, func(c int) { exited = true; code = c })
+	RunSession(Selection{ConfigPath: configPath, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
 	if !exited || code != 0 {
 		t.Fatalf("expected exit(0) after supervised session ends, got exited=%v code=%d", exited, code)
 	}
@@ -421,7 +343,7 @@ flaglist=("W")`
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 	// Should do dry run and return successfully
-	Run([]string{"-config", configPath, "-dry-run"}, mockExit)
+	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +393,7 @@ flaglist=("C")`
 		code = c
 	}
 	// Should do dry run and return successfully
-	Run([]string{"-config", configPath, "-dry-run"}, mockExit)
+	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}
@@ -511,7 +433,7 @@ flaglist=("X")`
 		code = c
 	}
 	// Should do dry run and return successfully
-	Run([]string{"-config", configPath, "-dry-run"}, mockExit)
+	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if exited {
 		t.Errorf("Expected dry run to return without exit, but exited with %d", code)
 	}
@@ -550,7 +472,7 @@ flaglist=("C")`
 		exited = true
 		code = c
 	}
-	Run([]string{"-config", configPath, "-dry-run"}, mockExit)
+	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if !exited || code != 1 {
 		t.Errorf("Expected exit(1) for empty command, got exited=%v code=%d", exited, code)
 	}
@@ -563,7 +485,7 @@ func TestRunInvalidConfig(t *testing.T) {
 		exited = true
 		code = c
 	}
-	Run([]string{"-config", "/nonexistent/path/that/will/fail"}, mockExit)
+	RunSession(Selection{ConfigPath: "/nonexistent/path/that/will/fail"}, mockExit)
 	if !exited || code != 1 {
 		t.Errorf("Expected exit(1) for invalid config, got exited=%v code=%d", exited, code)
 	}
@@ -616,7 +538,7 @@ xtty=keep`
 
 	// This tests the dry run logic with locktty parsed
 	// Since X11 socket dir is mocked to an empty directory, display :0 is inactive
-	Run([]string{"-config", configPath, "-dry-run"}, mockExit)
+	RunSession(Selection{ConfigPath: configPath, DryRun: true}, mockExit)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}

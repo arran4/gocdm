@@ -6,6 +6,12 @@ The Console Display Manager (Go Port)
 
 To run GoCDM, use `gocdm [RCFILE]`.
 
+Use `gocdm help` for options and `gocdm version` for build information. The
+generated CLI accepts existing single-dash options and double-dash equivalents.
+Unknown flags and conflicting options exit with status `2`. To use a config file
+named `help`, `usage` or `version`, pass it after `--`, for example
+`gocdm -- version`. The standard `version` command replaces `-version`.
+
 GoCDM tries to source configuration files in the following order, and uses
 the first found configuration:
 
@@ -196,7 +202,7 @@ This keeps behavior intentional on non-Linux/BSD targets instead of failing late
 ### Option/session behavior status
 
 - Config path resolution (`RCFILE`, `$HOME/.cdmrc`, `$XDG_CONFIG_HOME/cdm/cdmrc`, `/etc/cdmrc`) is implemented in that order.
-- `-menu`, `-dry-run`, and `-version` behavior are implemented.
+- `-menu`, `-dry-run`, and the `version` command are implemented.
 - `-login` prompt/auth + privilege-transition flow is implemented.
 - Non-interactive startup is blocked unless `-dry-run` is used.
 
