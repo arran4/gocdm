@@ -239,13 +239,6 @@ func (discoverer *Discoverer) discoverX11Sessions() ([]Session, error) {
 	}
 	return sessions, nil
 }
-func (discoverer *Discoverer) discoverXSessions() ([]Session, error) {
-	return discoverer.discoverCustomSessions(discoverer.XSessionsDir, X11)
-}
-func (discoverer *Discoverer) discoverWaylandSessions() ([]Session, error) {
-	return discoverer.discoverCustomSessions(discoverer.WaylandDir, Wayland)
-}
-
 func (discoverer *Discoverer) discoverShellSessions() (sessions []Session, result error) {
 	if discoverer.ShellsFile == "" {
 		return nil, nil
