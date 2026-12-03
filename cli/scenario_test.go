@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"testing"
+
+	"github.com/arran4/gocdm/cmd"
+	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/x11"
+)
+
+// sessionScenario groups the independently replaceable application operations
+// used by the existing login scenarios. Every test owns its own instance.
+type sessionScenario struct {
+	process        ProcessContext
+	configure      ConfigurationOperation
+	configFiles    *config.Loader
+	authentication authenticationServices
+	selector       sessionSelector
+	planner        launchPlanner
+	executor       sessionExecutor
+	streams        Streams
+	userX          func([]string, int, string, bool, int, bool, string, []string, []string) error
+}
+
+func newSessionScenario(t *testing.T) *sessionScenario {
+	t.Helper()
+	scenario := &sessionScenario{process: defaultProcessContext(), authentication: newAuthenticationServices(), selector: newSessionSelector(), planner: newLaunchPlanner(), executor: newSessionExecutor(), streams: Streams{In: bytes.NewReader(nil), Out: io.Discard, Err: io.Discard}}
+	// Environment-integration scenarios intentionally resolve process input at run.
+	scenario.executor.environment.base = nil
+	scenario.configure = loadInvocationConfig
+	return scenario
+}
+
+func mockUnsupported(t *testing.T, scenario *sessionScenario) {
+	t.Helper()
+	scenario.process.SupportsLogin = true
+	scenario.process.SupportTier = "primary"
+	scenario.planner.supportsX = true
+}
+
+func (scenario *sessionScenario) run(request Selection, exit func(int)) {
+	executor := scenario.executor
+	if executor.environment.base == nil {
+		executor.environment.base = os.Environ()
+	}
+	executor.environment.directory = func(home string, out io.Writer) (string, error) {
+		return resolveSessionCwdWithStat(home, scenario.process.Stat, out)
+	}
+	executor.environment.currentVT = func() string { return currentVTFromContext(scenario.process) }
+	executor.state.uid = scenario.process.EUID
+	executor.programs.lookPath = scenario.planner.lookPath
+	if scenario.userX != nil {
+		original := executor.programs.launchX
+		executor.programs.launchX = func(options x11.LaunchOptions) error {
+			if options.UID != nil {
+				return original(options)
+			}
+			return scenario.userX(options.Bin, options.Display, options.VT, options.ConsoleKit, options.CKTimeout, options.AltStartX, options.StartXLog, options.ServerArgs, options.Env)
+		}
+	}
+	selector := scenario.selector
+	selector.files.loadUser = func(path string, account *config.AccountInfo) (*config.Config, error) {
+		if scenario.configFiles != nil {
+			return scenario.configFiles.LoadForUser(path, account.HomeDir, account.UID, scenario.process.EUID == 0 && account.UID != 0)
+		}
+		return config.LoadConfigForUser(path, account.HomeDir, account.UID, scenario.process.EUID == 0 && account.UID != 0)
+	}
+	planner := scenario.planner
+	planner.supportTier = scenario.process.SupportTier
+	err := RunSession(request, scenario.process, scenario.streams, scenario.configure, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
+	if err == nil {
+		return
+	}
+	code := 1
+	var explicit *cmd.ErrExitCode
+	if errors.As(err, &explicit) {
+		code, err = explicit.Code, explicit.Err
+	}
+	if err != nil {
+		fmt.Fprintln(scenario.streams.Err, err)
+	}
+	exit(code)
+}

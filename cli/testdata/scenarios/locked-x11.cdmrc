@@ -1,0 +1,6 @@
+binlist=("startx")
+namelist=("TestX")
+flaglist=("X")
+locktty=yes
+display=0
+xtty=keep

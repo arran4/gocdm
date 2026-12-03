@@ -2,8 +2,10 @@ package session
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,24 +23,18 @@ func BenchmarkDiscoverSessions(b *testing.B) {
 
 	// Create 100 dummy desktop files
 	for i := 0; i < 100; i++ {
-		content := fmt.Sprintf("[Desktop Entry]\nName=BenchSession%d\nExec=ls\n", i)
+		content := fmt.Sprintf(scenarioFixture(b, "benchmark-discovery.desktop.tmpl"), i)
 		_ = os.WriteFile(filepath.Join(xsessionsDir, fmt.Sprintf("bench%d.desktop", i)), []byte(content), 0644)
 	}
 
-	origXSessions := XSessionsDir
-	origX11 := X11SessionsDir
-	origWayland := WaylandSessionsDir
-	defer func() {
-		XSessionsDir = origXSessions
-		X11SessionsDir = origX11
-		WaylandSessionsDir = origWayland
-	}()
-	XSessionsDir = xsessionsDir
-	X11SessionsDir = "/tmp/does-not-exist-x11"
-	WaylandSessionsDir = "/tmp/does-not-exist-wayland"
-
+	d := NewDiscoverer()
+	d.XSessionsDir = xsessionsDir
+	d.X11Dir = filepath.Join(tmpDir, "absent-x11")
+	d.WaylandDir = filepath.Join(tmpDir, "absent-wayland")
+	d.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+	d.ExecLookPath = func(path string) (string, error) { return path, nil }
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = DiscoverSessions("/tmp/does-not-exist-home")
+		_, _ = d.Discover(filepath.Join(tmpDir, "absent-home"))
 	}
 }

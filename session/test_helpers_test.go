@@ -16,11 +16,11 @@ func setupPathExecutable(t *testing.T, root string) string {
 	}
 
 	name := "test-session-cmd"
-	contents := "#!/bin/sh\nexit 0\n"
+	contents := scenarioFixture(t, "executable.sh")
 	mode := os.FileMode(0o755)
 	if runtime.GOOS == "windows" {
 		name += ".cmd"
-		contents = "@echo off\r\nexit /b 0\r\n"
+		contents = scenarioFixture(t, "executable.cmd")
 		mode = 0o644
 	}
 

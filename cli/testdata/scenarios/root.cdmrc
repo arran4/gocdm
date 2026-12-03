@@ -1,0 +1,3 @@
+binlist=("root-cmd")
+namelist=("Root Cmd")
+flaglist=("C")

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"golang.org/x/term"
 	"os"
 	"runtime"
 	"strings"
@@ -28,13 +29,8 @@ const (
 	ModeSelectUser  ModeSelection = "user"
 )
 
-var (
-	osGetuid     = os.Getuid
-	osGeteuid    = os.Geteuid
-	readLoginUID = readSystemLoginUID
-)
-
-// ProcessContext captures the runtime identity and environment signals used to resolve OperatingMode.
+// ProcessContext captures signals used to resolve OperatingMode. It is not an
+// authorization capability: credential, TTY and state adapters use kernel identity.
 type ProcessContext struct {
 	UID           int
 	EUID          int
@@ -50,16 +46,16 @@ type ProcessContext struct {
 
 func defaultProcessContext() ProcessContext {
 	return ProcessContext{
-		UID:           osGetuid(),
-		EUID:          osGeteuid(),
+		UID:           os.Getuid(),
+		EUID:          os.Geteuid(),
 		GOOS:          runtime.GOOS,
-		SupportTier:   PlatformSupportTierFn(),
-		SupportsLogin: SupportsLoginModeFn(),
+		SupportTier:   platformSupportTier(),
+		SupportsLogin: supportsLoginMode(),
 		Getenv:        os.Getenv,
-		Readlink:      osReadlink,
-		Stat:          osStat,
-		IsTerminal:    IsTerminal,
-		ReadLoginUID:  readLoginUID,
+		Readlink:      os.Readlink,
+		Stat:          os.Stat,
+		IsTerminal:    term.IsTerminal,
+		ReadLoginUID:  readSystemLoginUID,
 	}
 }
 
@@ -194,4 +190,16 @@ func isSecureTTYPathWithStat(path string, statFn func(string) (os.FileInfo, erro
 		return false
 	}
 	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+func currentVTFromContext(ctx ProcessContext) string {
+	if ctx.Readlink == nil {
+		return ""
+	}
+	for _, fd := range []string{"0", "1"} {
+		if path, err := ctx.Readlink("/proc/self/fd/" + fd); err == nil && isSecureTTYPathWithStat(path, ctx.Stat) {
+			return strings.TrimPrefix(path, "/dev/tty")
+		}
+	}
+	return ""
 }

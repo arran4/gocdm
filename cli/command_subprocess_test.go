@@ -43,7 +43,7 @@ func TestCompiledCommandContract(t *testing.T) {
 		{name: "unknown flag", args: []string{"-unknown-flag"}, code: 2, stderr: "flag provided but not defined"},
 		{name: "missing flag value", args: []string{"-config"}, code: 2, stderr: "flag needs an argument"},
 		{name: "invalid boolean", args: []string{"-tui-login=invalid"}, code: 2, stderr: "invalid boolean value"},
-		{name: "version without application setup", args: []string{"version"}, stdout: "Version: dev\nCommit: none\nDate: unknown\n"},
+		{name: "version without application setup", args: []string{"version"}, stdout: scenarioFixture(t, "version.txt")},
 		{name: "help without application setup", args: []string{"-help"}, stderr: "Usage: gocdm"},
 		{name: "help command", args: []string{"help"}, stderr: "Usage: gocdm"},
 		{name: "reserved filename with terminator", args: []string{"-dry-run", "--", "version"}, stdout: "console program: echo [selected]"},

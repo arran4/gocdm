@@ -1,0 +1,3 @@
+binlist=("echo ok")
+namelist=("Echo")
+flaglist=("C")

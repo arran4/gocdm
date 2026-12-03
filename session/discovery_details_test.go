@@ -1,8 +1,10 @@
 package session
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,22 +45,10 @@ func TestDiscoveryDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Save original vars
-	origX11 := X11SessionsDir
-	origXSessions := XSessionsDir
-	origWaylandSessions := WaylandSessionsDir
-	defer func() {
-		X11SessionsDir = origX11
-		XSessionsDir = origXSessions
-		WaylandSessionsDir = origWaylandSessions
-	}()
-
-	X11SessionsDir = x11Dir
-	XSessionsDir = xsessionsDir
-	WaylandSessionsDir = waylandSessionsDir
-
-	// Test Discovery
-	sessions, err := DiscoverSessions(userHome)
+	d := NewDiscoverer()
+	d.X11Dir, d.XSessionsDir, d.WaylandDir = x11Dir, xsessionsDir, waylandSessionsDir
+	d.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+	sessions, err := d.Discover(userHome)
 	if err != nil {
 		t.Fatalf("DiscoverSessions failed: %v", err)
 	}

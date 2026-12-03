@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/arran4/gocdm/config"
@@ -43,6 +44,10 @@ func ResolveDesktopMetadata(sess session.Session) (desktopSession, currentDeskto
 // Explicit cdmrc settings are honored strictly; otherwise legacy ConsoleKit wrapping is skipped
 // when PAM/logind has already established XDG_SESSION_ID or when ck-launch-session is absent.
 func ResolveUseConsoleKit(cfg *config.Config, env []string) bool {
+	return resolveUseConsoleKit(cfg, env, exec.LookPath)
+}
+
+func resolveUseConsoleKit(cfg *config.Config, env []string, lookPath func(string) (string, error)) bool {
 	if cfg == nil {
 		return false
 	}
@@ -55,7 +60,7 @@ func ResolveUseConsoleKit(cfg *config.Config, env []string) bool {
 	if config.EnvSliceToMap(env)["XDG_SESSION_ID"] != "" {
 		return false
 	}
-	if _, err := ExecLookPath("ck-launch-session"); err != nil {
+	if _, err := lookPath("ck-launch-session"); err != nil {
 		return false
 	}
 	return true

@@ -124,35 +124,34 @@ func TestParseGraphicalExecAndDesktopMetadata(t *testing.T) {
 }
 
 func TestResolveUseConsoleKitPolicy(t *testing.T) {
-	origLookPath := ExecLookPath
-	t.Cleanup(func() { ExecLookPath = origLookPath })
+	scenario := newSessionScenario(t)
 
 	t.Run("default unset skips ConsoleKit when XDG_SESSION_ID present", func(t *testing.T) {
-		ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 		cfg := config.DefaultConfig()
-		if ResolveUseConsoleKit(cfg, []string{"XDG_SESSION_ID=7"}) {
+		if resolveUseConsoleKit(cfg, []string{"XDG_SESSION_ID=7"}, scenario.planner.lookPath) {
 			t.Fatal("expected ConsoleKit to be skipped when XDG_SESSION_ID is active and consolekit is unset")
 		}
 	})
 
 	t.Run("default unset uses ConsoleKit when XDG_SESSION_ID absent and ck-launch-session installed", func(t *testing.T) {
-		ExecLookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
+		scenario.planner.lookPath = func(file string) (string, error) { return "/usr/bin/" + file, nil }
 		cfg := config.DefaultConfig()
-		if !ResolveUseConsoleKit(cfg, []string{"HOME=/home/alice"}) {
+		if !resolveUseConsoleKit(cfg, []string{"HOME=/home/alice"}, scenario.planner.lookPath) {
 			t.Fatal("expected ConsoleKit enabled when XDG_SESSION_ID absent and tool present")
 		}
 	})
 
 	t.Run("default unset skips ConsoleKit when tool is missing", func(t *testing.T) {
-		ExecLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		scenario.planner.lookPath = func(string) (string, error) { return "", os.ErrNotExist }
 		cfg := config.DefaultConfig()
-		if ResolveUseConsoleKit(cfg, []string{"HOME=/home/alice"}) {
+		if resolveUseConsoleKit(cfg, []string{"HOME=/home/alice"}, scenario.planner.lookPath) {
 			t.Fatal("expected ConsoleKit skipped when ck-launch-session missing and unset")
 		}
 	})
 
 	t.Run("explicit consolekit=yes and consolekit=no are strictly honored", func(t *testing.T) {
-		ExecLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		scenario.planner.lookPath = func(string) (string, error) { return "", os.ErrNotExist }
 		yesCfg := &config.Config{ConsoleKit: true, ConsoleKitExplicit: true}
 		if !ResolveUseConsoleKit(yesCfg, []string{"XDG_SESSION_ID=7"}) {
 			t.Fatal("expected explicit consolekit=yes to be honored")
@@ -164,7 +163,7 @@ func TestResolveUseConsoleKitPolicy(t *testing.T) {
 	})
 }
 
-func setupIsolatedSessionDirs(t *testing.T) (x11Dir, xDir, wDir string) {
+func setupIsolatedSessionDirs(t *testing.T) (discoverer *session.Discoverer, x11Dir, xDir, wDir string) {
 	t.Helper()
 	base := t.TempDir()
 	x11Dir = filepath.Join(base, "x11")
@@ -176,26 +175,14 @@ func setupIsolatedSessionDirs(t *testing.T) (x11Dir, xDir, wDir string) {
 		}
 	}
 
-	origX11 := session.X11SessionsDir
-	origXS := session.XSessionsDir
-	origWS := session.WaylandSessionsDir
-	origWrapper := session.PlasmaWaylandWrapperPath
-	t.Cleanup(func() {
-		session.X11SessionsDir = origX11
-		session.XSessionsDir = origXS
-		session.WaylandSessionsDir = origWS
-		session.PlasmaWaylandWrapperPath = origWrapper
-	})
-	session.X11SessionsDir = x11Dir
-	session.XSessionsDir = xDir
-	session.WaylandSessionsDir = wDir
-	return x11Dir, xDir, wDir
+	discoverer = session.NewDiscoverer()
+	discoverer.X11Dir, discoverer.XSessionsDir, discoverer.WaylandDir = x11Dir, xDir, wDir
+	return discoverer, x11Dir, xDir, wDir
 }
 
 func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
-	setupGettyContextTestEnv(t)
-	origStat := osStat
-	t.Cleanup(func() { osStat = origStat })
+	scenario := setupGettyContextTestEnv(t)
+	origStat := scenario.process.Stat
 
 	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -212,12 +199,11 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	buildGraphicalProbeBinaries(t, binDir, "plasma-dbus-run-session-if-needed", "startplasma-wayland")
 	plantDotfileSentinels(t, aliceHome)
 
-	_, _, waylandDir := setupIsolatedSessionDirs(t)
-	session.PlasmaWaylandWrapperPath = filepath.Join(binDir, "plasma-dbus-run-session-if-needed")
+	discoverer, _, _, waylandDir := setupIsolatedSessionDirs(t)
+	discoverer.WaylandWrappers = []string{filepath.Join(binDir, "plasma-dbus-run-session-if-needed")}
 	writeGraphicalTemplateDesktop(t, filepath.Join(waylandDir, "plasma.desktop"), "plasma.desktop.tmpl", binDir)
-
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
-		d := session.NewDiscoverer()
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
+		d := discoverer
 		d.ShellsFile = os.DevNull
 		d.OpenShells = func(string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("")), nil
@@ -234,31 +220,29 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	emptyCfg := filepath.Join(tmpDir, "cdmrc")
 	if err := os.WriteFile(emptyCfg, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	osReadlink = func(p string) (string, error) {
+	scenario.process.Readlink = func(p string) (string, error) {
 		if p == "/proc/self/fd/0" {
 			return "/dev/tty2", nil
 		}
 		return "", os.ErrNotExist
 	}
-	osStat = func(p string) (os.FileInfo, error) {
+	scenario.process.Stat = func(p string) (os.FileInfo, error) {
 		if p == "/dev/tty2" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
 		return origStat(p)
 	}
-
-	TuiPromptCredentials = func(string, string, string, func(string, string) error) (string, string, error) {
+	scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
 		return "alice", "pw", nil
 	}
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
 	}
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
@@ -279,13 +263,13 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 				"XDG_SESSION_ID=11",
 			},
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		TuiPromptCredentials = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
 			return "alice", "pw", authFn("alice", "pw")
 		}
-		PrepareTTYFn = func(*config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
 			return func() error {
 				events = append(events, "restore_tty")
@@ -295,7 +279,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("Plasma Wayland launch failed: exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -350,7 +334,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 	})
 
 	t.Run("does not fabricate XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS when PAM omits them and recovers cleanly for next login", func(t *testing.T) {
-		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\nGOCDM_PROBE_FAIL_CMD OVERRIDE=startplasma-wayland\nGOCDM_PROBE_EXIT OVERRIDE=23\n"), 0o644); err != nil {
+		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+scenarioFixture(t, "wayland-failure.pam-env")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -365,10 +349,10 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 			closeCalled: &closed,
 			pamEnv:      nil,
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		PrepareTTYFn = func(*config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
 			return func() error {
 				events = append(events, "restore_tty")
@@ -378,7 +362,7 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 23 || !closed {
 			t.Fatalf("expected exit(23) and PAM closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -398,12 +382,12 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 		_ = os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\n"), 0o644)
 		var closed2 bool
 		sess2 := &spyLoginSession{username: "alice", closeCalled: &closed2}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: sess2}
 		}
 		exited = false
 		code = -1
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: emptyCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed2 {
 			t.Fatalf("subsequent login failed: exited=%v code=%d closed=%v", exited, code, closed2)
 		}
@@ -411,20 +395,13 @@ func TestGettyPlasmaWaylandSessionE2E(t *testing.T) {
 }
 
 func TestGettyAndUserX11GraphicalSession(t *testing.T) {
-	setupGettyContextTestEnv(t)
-	origStat := osStat
-	origX11Exec := x11.ExecCommand
-	origX11SocketDir := x11.X11SocketDir
-	origLaunchX := LaunchXSessionFn
-	t.Cleanup(func() {
-		osStat = origStat
-		x11.ExecCommand = origX11Exec
-		x11.X11SocketDir = origX11SocketDir
-		LaunchXSessionFn = origLaunchX
-	})
-	x11.ExecCommand = exec.Command
-	x11.X11SocketDir = t.TempDir()
-
+	scenario := setupGettyContextTestEnv(t)
+	origStat := scenario.process.Stat
+	xSystem, err := x11.NewSystem(x11.SocketDirectory(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenario.planner.displays = xSystem
 	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -443,11 +420,10 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GOCDM_PROBE_DIR", probeDir)
 
-	_, xsessionsDir, _ := setupIsolatedSessionDirs(t)
+	discoverer, _, xsessionsDir, _ := setupIsolatedSessionDirs(t)
 	writeGraphicalTemplateDesktop(t, filepath.Join(xsessionsDir, "plasmax11.desktop"), "x11_quoted.desktop.tmpl", binDir)
-
-	DiscoverSessionsFn = func(userHome string) ([]session.Session, error) {
-		d := session.NewDiscoverer()
+	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
+		d := discoverer
 		d.ShellsFile = os.DevNull
 		d.OpenShells = func(string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("")), nil
@@ -464,28 +440,26 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	PasswdFilePath = passwdPath
-	PamEnvConfPath = pamEnvPath
+	scenario.authentication.passwdFile = passwdPath
+	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
 	if err := os.WriteFile(cfgPath, []byte("xtty=7\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	osReadlink = func(p string) (string, error) {
+	scenario.process.Readlink = func(p string) (string, error) {
 		if p == "/proc/self/fd/0" {
 			return "/dev/tty2", nil
 		}
 		return "", os.ErrNotExist
 	}
-	osStat = func(p string) (os.FileInfo, error) {
+	scenario.process.Stat = func(p string) (os.FileInfo, error) {
 		if p == "/dev/tty2" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
 		return origStat(p)
 	}
-
-	SaveStateAsUserFn = func(acct *config.AccountInfo, lastSession string) error {
+	scenario.executor.state.saveAuthenticated = func(acct *config.AccountInfo, lastSession string) error {
 		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
 	}
 
@@ -502,24 +476,24 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 				"XDG_SESSION_ID=19",
 			},
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		TuiPromptCredentials = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(_ string, _ string, _ string, authFn func(string, string) error) (string, string, error) {
 			return "alice", "pw", authFn("alice", "pw")
 		}
-		PrepareTTYFn = func(*config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			events = append(events, "prepare_tty")
 			return func() error {
 				events = append(events, "restore_tty")
 				return nil
 			}, "2", nil
 		}
-		LaunchSupervisedXSessionFn = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("X11 getty launch failed: exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -566,7 +540,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	})
 
 	t.Run("X11 child failure still restores TTY and closes PAM session", func(t *testing.T) {
-		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+"\nGOCDM_PROBE_FAIL_CMD OVERRIDE=startx\nGOCDM_PROBE_EXIT OVERRIDE=1\n"), 0o644); err != nil {
+		if err := os.WriteFile(pamEnvPath, []byte("GOCDM_PROBE_DIR OVERRIDE="+probeDir+scenarioFixture(t, "x11-failure.pam-env")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -576,20 +550,20 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		var events []string
 		var closed bool
 		sess := &spyLoginSession{username: "alice", events: &events, closeCalled: &closed}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{events: &events, session: sess}
 		}
-		PrepareTTYFn = func(*config.AccountInfo) (TTYCleanup, string, error) {
+		scenario.executor.prepareTTY = func(*config.AccountInfo) (TTYCleanup, string, error) {
 			return func() error {
 				events = append(events, "restore_tty")
 				return nil
 			}, "2", nil
 		}
-		LaunchSupervisedXSessionFn = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: cfgPath}, func(c int) { exited = true; code = c })
 		if !exited || code != 1 || !closed {
 			t.Fatalf("expected X11 failure exit(1) and PAM closed=true, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -612,14 +586,14 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 			closeCalled: &closed,
 			pamEnv:      []string{"XDG_SESSION_ID=20"},
 		}
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			return spyAuthenticator{session: sess}
 		}
-		LaunchSupervisedXSessionFn = x11.LaunchXSessionWithOptions
+		scenario.executor.programs.launchX = xSystem.LaunchXSessionWithOptions
 
 		var exited bool
 		var code int
-		RunSession(Selection{Mode: ModeSelectLogin, ConfigPath: sameVTCfg}, func(c int) { exited = true; code = c })
+		scenario.run(Selection{Mode: ModeSelectLogin, ConfigPath: sameVTCfg}, func(c int) { exited = true; code = c })
 		if !exited || code != 0 || !closed {
 			t.Fatalf("expected clean exit on same-VT X11 launch, got exited=%v code=%d closed=%v", exited, code, closed)
 		}
@@ -637,14 +611,13 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", "/run/user/1001")
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1001/bus")
 		t.Setenv("XDG_SESSION_ID", "42")
-		osGetuid = func() int { return uid }
-		osGeteuid = func() int { return uid }
-
-		NewAuthenticator = func(string) auth.Authenticator {
+		scenario.process.UID = uid
+		scenario.process.EUID = uid
+		scenario.authentication.newAuthenticator = func(string) auth.Authenticator {
 			t.Fatal("user session mode must never invoke PAM authenticator")
 			return nil
 		}
-		TuiPromptCredentials = func(string, string, string, func(string, string) error) (string, string, error) {
+		scenario.authentication.tui = func(string, string, string, func(string, string) error) (string, string, error) {
 			t.Fatal("user session mode must never prompt for credentials")
 			return "", "", nil
 		}
@@ -653,7 +626,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		var capturedBin []string
 		var capturedCK bool
 		var capturedEnv []string
-		LaunchXSessionFn = func(bin []string, display int, vt string, consoleKit bool, ckTimeout int, altStartX bool, startXLog string, serverArgs []string, env []string) error {
+		scenario.userX = func(bin []string, display int, vt string, consoleKit bool, ckTimeout int, altStartX bool, startXLog string, serverArgs []string, env []string) error {
 			capturedBin = bin
 			capturedCK = consoleKit
 			capturedEnv = env
@@ -661,7 +634,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		}
 
 		var exited bool
-		RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
+		scenario.run(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
 		if exited {
 			t.Fatal("did not expect non-zero exit in user mode X11 launch")
 		}
@@ -681,20 +654,22 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 
 		// Now switch discovered sessions to Wayland and test ModeUserSession
 		_ = os.Remove(filepath.Join(xsessionsDir, "plasmax11.desktop"))
-		_, _, waylandDir := setupIsolatedSessionDirs(t)
-		session.PlasmaWaylandWrapperPath = filepath.Join(binDir, "plasma-dbus-run-session-if-needed")
+		discoverer, _, _, waylandDir := setupIsolatedSessionDirs(t)
+		scenario.selector.discover = discoverer.Discover
+		discoverer.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
+		discoverer.WaylandWrappers = []string{filepath.Join(binDir, "plasma-dbus-run-session-if-needed")}
 		writeGraphicalTemplateDesktop(t, filepath.Join(waylandDir, "plasma.desktop"), "plasma.desktop.tmpl", binDir)
 
 		var waylandBinary string
 		var waylandArgs []string
 		var waylandEnv []string
-		ExecProgramFn = func(binary string, argv []string, env []string) error {
+		scenario.executor.programs.exec = func(binary string, argv []string, env []string) error {
 			waylandBinary = binary
 			waylandArgs = argv
 			waylandEnv = env
 			return nil
 		}
-		RunSession(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
+		scenario.run(Selection{Mode: ModeSelectUser, ConfigPath: cfgPath}, func(int) { exited = true })
 		if waylandBinary != filepath.Join(binDir, "plasma-dbus-run-session-if-needed") {
 			t.Fatalf("unexpected user-mode Wayland binary %q, args=%#v", waylandBinary, waylandArgs)
 		}

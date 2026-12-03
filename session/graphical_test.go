@@ -119,9 +119,7 @@ func TestParseGraphicalDesktopMetadataAndSections(t *testing.T) {
 }
 
 func TestApplyWaylandWrappersCandidatesAndIdempotency(t *testing.T) {
-	origWrapper := PlasmaWaylandWrapperPath
-	t.Cleanup(func() { PlasmaWaylandWrapperPath = origWrapper })
-	PlasmaWaylandWrapperPath = "/usr/libexec/plasma-dbus-run-session-if-needed"
+	t.Parallel()
 
 	t.Run("falls back to /usr/lib64/libexec when primary missing", func(t *testing.T) {
 		d := NewDiscoverer()

@@ -47,5 +47,5 @@ func saveStateAsUser(acct *config.AccountInfo, lastSession string) error {
 	if acct == nil {
 		return nil
 	}
-	return SaveStateFn(acct.HomeDir, lastSession, acct.UID)
+	return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
 }

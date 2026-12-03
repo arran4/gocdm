@@ -8,11 +8,10 @@ import (
 )
 
 func TestLaunchXSessionConsoleKit(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
+	system := defaultSystem()
 
 	var capturedArgs []string
-	osExec = mockExecProxy{commandFn: func(name string, arg ...string) *exec.Cmd {
+	system.commands = mockExecProxy{commandFn: func(name string, arg ...string) *exec.Cmd {
 		capturedArgs = append([]string{name}, arg...)
 		cs := []string{"-test.run=TestHelperProcess", "--", name}
 		cs = append(cs, arg...)
@@ -27,7 +26,7 @@ func TestLaunchXSessionConsoleKit(t *testing.T) {
 	}
 	defer os.Remove(tmpLog.Name())
 
-	err = LaunchXSession([]string{"my-wm"}, 1, "8", true, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, []string{"USER=demo"})
+	err = system.LaunchXSession([]string{"my-wm"}, 1, "8", true, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, []string{"USER=demo"})
 	if err != nil {
 		t.Fatalf("LaunchXSession failed: %v", err)
 	}

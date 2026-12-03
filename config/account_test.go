@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -35,12 +34,7 @@ func TestValidateHomeDir(t *testing.T) {
 func TestLookupAccount(t *testing.T) {
 	tmpDir := t.TempDir()
 	passwdPath := filepath.Join(tmpDir, "passwd")
-	passwdContent := strings.Join([]string{
-		"root:x:0:0:root:/root:/bin/bash",
-		"alice:x:1001:1002:Alice:/home/alice:/bin/zsh",
-		"noshell:x:1003:1003:NoShell:/home/noshell:",
-		"baduid:x:notanumber:1004:Bad:/home/bad:/bin/sh",
-	}, "\n") + "\n"
+	passwdContent := scenarioFixture(t, "accounts.passwd")
 	if err := os.WriteFile(passwdPath, []byte(passwdContent), 0o644); err != nil {
 		t.Fatal(err)
 	}

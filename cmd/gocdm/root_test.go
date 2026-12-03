@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/arran4/gocdm/cli"
 	"github.com/arran4/gocdm/cmd"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -147,5 +149,45 @@ func TestProcessStatusAndRendering(t *testing.T) {
 		if code := generatedExitCode(tc.err); code != tc.code || output.String() != tc.message {
 			t.Fatalf("error=%v: status=%d output=%q; want status=%d output=%q", tc.err, code, output.String(), tc.code, tc.message)
 		}
+	}
+}
+
+func TestRootContextOwnsApplicationOperation(t *testing.T) {
+	var got cli.Selection
+	calls := 0
+	root, err := NewRootWithContext("gocdm", "test", "none", "unknown", cli.SessionAction(func(request cli.Selection) error {
+		calls++
+		got = request
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	root.Stdout = &stdout
+	root.Stderr = &stderr
+	if err := root.Execute([]string{"-mode=user", "-login=false", "-tui-login=false", "-dry-run", "--", "config-path"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || got.Mode != cli.ModeSelectUser || got.ConfigPath != "config-path" || !got.ConsoleLogin || !got.DryRun {
+		t.Fatalf("calls=%d request=%+v", calls, got)
+	}
+	if err := root.Execute([]string{"version"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Execute([]string{"help"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !strings.Contains(stdout.String(), "Version: test") {
+		t.Fatalf("calls=%d stdout=%q", calls, stdout.String())
+	}
+}
+
+func TestProcessStreamsCaptureApplicationError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	missing := filepath.Join(t.TempDir(), "missing-config")
+	code := generatedRunWithIO([]string{"-mode=user", "-config", missing, "-dry-run"}, nil, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Error loading config") || !strings.Contains(stderr.String(), missing) {
+		t.Fatalf("status=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

@@ -4,16 +4,16 @@ package session
 
 import "strings"
 
-var PlasmaWaylandWrapperPath = "/usr/libexec/plasma-dbus-run-session-if-needed"
+const PlasmaWaylandWrapperPath = "/usr/libexec/plasma-dbus-run-session-if-needed"
 
-var plasmaWaylandWrapperCandidates = []string{
-	"/usr/lib64/libexec/plasma-dbus-run-session-if-needed",
-	"/usr/lib/plasma-dbus-run-session-if-needed",
-	"plasma-dbus-run-session-if-needed",
+func defaultWaylandWrappers() []string {
+	return []string{PlasmaWaylandWrapperPath,
+		"/usr/lib64/libexec/plasma-dbus-run-session-if-needed",
+		"/usr/lib/plasma-dbus-run-session-if-needed", "plasma-dbus-run-session-if-needed"}
 }
 
-func init() {
-	RegisterPostParseDesktopHook(ApplyWaylandWrappers)
+func rewriteDesktopCommand(command string, discoverer *Discoverer) string {
+	return ApplyWaylandWrappers(command, discoverer)
 }
 
 // ApplyWaylandWrappers modifies the exec command to include necessary wrappers
@@ -27,17 +27,7 @@ func ApplyWaylandWrappers(execCmd string, d *Discoverer) string {
 		return execCmd
 	}
 
-	candidates := make([]string, 0, 1+len(plasmaWaylandWrapperCandidates))
-	if PlasmaWaylandWrapperPath != "" {
-		candidates = append(candidates, PlasmaWaylandWrapperPath)
-	}
-	for _, c := range plasmaWaylandWrapperCandidates {
-		if c != PlasmaWaylandWrapperPath {
-			candidates = append(candidates, c)
-		}
-	}
-
-	for _, candidate := range candidates {
+	for _, candidate := range d.WaylandWrappers {
 		if resolved, err := d.ExecLookPath(candidate); err == nil {
 			if resolved != "" {
 				return resolved + " " + execCmd

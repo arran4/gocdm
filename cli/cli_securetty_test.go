@@ -6,10 +6,7 @@ import (
 )
 
 func TestIsSecureTTYPath(t *testing.T) {
-	originalOsStat := osStat
-	defer func() { osStat = originalOsStat }()
-
-	osStat = func(name string) (os.FileInfo, error) {
+	stat := func(name string) (os.FileInfo, error) {
 		if name == "/dev/tty1" || name == "/dev/tty7" {
 			return mockFileInfo{mode: os.ModeCharDevice}, nil
 		}
@@ -35,7 +32,7 @@ func TestIsSecureTTYPath(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := isSecureTTYPath(tc.path)
+			result := isSecureTTYPathWithStat(tc.path, stat)
 			if result != tc.expected {
 				t.Errorf("expected %v for %s, got %v", tc.expected, tc.path, result)
 			}

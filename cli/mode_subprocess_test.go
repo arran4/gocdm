@@ -61,7 +61,7 @@ func TestCompiledSubprocessOperatingModes(t *testing.T) {
 	bin := buildModeTestBinary(t)
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("binlist=(\"echo ok\")\nnamelist=(\"Echo\")\nflaglist=(\"C\")\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(scenarioFixture(t, "echo.cdmrc")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

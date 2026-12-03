@@ -13,14 +13,13 @@ import (
 )
 
 func TestLaunchXSessionWithOptionsForwardsSignalToProcessGroup(t *testing.T) {
-	origExec := osExec
-	t.Cleanup(func() { osExec = origExec })
+	system := defaultSystem()
 
 	tmpDir := t.TempDir()
 	readyFile := filepath.Join(tmpDir, "startx.ready")
 	logFile := filepath.Join(tmpDir, "startx.log")
 
-	osExec = mockExecProxy{
+	system.commands = mockExecProxy{
 		lookPathFn: func(file string) (string, error) {
 			return "/mock/" + file, nil
 		},
@@ -37,7 +36,7 @@ func TestLaunchXSessionWithOptionsForwardsSignalToProcessGroup(t *testing.T) {
 	sigCh := make(chan os.Signal, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- launchXSessionWithSignals(LaunchOptions{
+		errCh <- system.launchXSessionWithSignals(LaunchOptions{
 			Bin:       []string{"/usr/bin/xterm"},
 			Display:   0,
 			VT:        "2",
@@ -70,17 +69,16 @@ func TestLaunchXSessionWithOptionsForwardsSignalToProcessGroup(t *testing.T) {
 }
 
 func TestOpenStartXLogRejectsFIFO(t *testing.T) {
+	system := defaultSystem()
 	tmpDir := t.TempDir()
 	fifoPath := filepath.Join(tmpDir, "evil.fifo")
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
 		t.Fatalf("mkfifo failed: %v", err)
 	}
 
-	origExec := osExec
-	t.Cleanup(func() { osExec = origExec })
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system.commands = mockExecProxy{commandFn: helperCommand}
 
-	err := LaunchXSessionWithOptions(LaunchOptions{
+	err := system.LaunchXSessionWithOptions(LaunchOptions{
 		Bin:       []string{"/bin/sh"},
 		Display:   0,
 		VT:        "2",

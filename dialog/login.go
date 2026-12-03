@@ -149,18 +149,11 @@ func startClock(app *tview.Application, clockText *tview.TextView) {
 
 // ShowLogin displays a login form using tview.
 // Returns the username, password, and error (if cancelled or failed).
-func ShowLogin(title string, theme string, version string, authFunc func(string, string) error) (string, string, error) {
-	app := tview.NewApplication()
-	if testScreen != nil {
-		app.SetScreen(testScreen)
-	}
-
-	var rc *DialogRC
-	if theme != "" {
-		parsed, err := ParseDialogRC(theme)
-		if err == nil {
-			rc = parsed
-		}
+// Options are ScreenOption and ThemeOption; later options of the same type win.
+func ShowLogin(title string, theme string, version string, authFunc func(string, string) error, opts ...any) (string, string, error) {
+	app, rc, err := newDialog(theme, opts)
+	if err != nil {
+		return "", "", err
 	}
 
 	var username, password string

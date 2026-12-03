@@ -30,6 +30,9 @@ func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer
  // The self-exec state helper must run before parsing, providers, TTY checks or PAM.
  if code, handled := cli.InternalSaveState(); handled { return code }
 	root, err := {{if .Separated}}dispatch.{{end}}NewRootWithOptions("{{.MainCmdName}}", cli.Version, commit, date, {{if .Separated}}dispatch.{{end}}RootOptions{
+  action: cli.SessionAction(func(request cli.Selection) error {
+   return cli.RunSession(request, cli.Streams{In: stdin, Out: stdout, Err: stderr})
+  }),
  {{if .Separated}}{{.RootOptionsDispatcherFieldName}}: defaultDispatcher{},
  {{end}}		{{.RootOptionsIOFieldName}}: {{if .Separated}}dispatch.{{end}}CommandIO{
 			Stdin:  stdin,

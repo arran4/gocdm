@@ -16,7 +16,7 @@ func BenchmarkDiscoverCustomSessions(b *testing.B) {
 
 	// Create a bunch of fake desktop files
 	for i := 0; i < 50; i++ {
-		content := fmt.Sprintf("[Desktop Entry]\nName=Session%d\nExec=/bin/true\nType=Application\n", i)
+		content := fmt.Sprintf(scenarioFixture(b, "benchmark.desktop.tmpl"), i)
 		err := os.WriteFile(filepath.Join(tmpDir, fmt.Sprintf("session%d.desktop", i)), []byte(content), 0644)
 		if err != nil {
 			b.Fatal(err)

@@ -1,13 +1,21 @@
 package dialog
 
 import (
+	"bytes"
+	"embed"
+	"os"
+	"path"
 	"path/filepath"
 	"testing"
 )
 
 func TestParseDialogRCSimple(t *testing.T) {
-	rcPath := filepath.Join("testdata", "todo", "cdm.dialogrc")
-	rc, err := ParseDialogRC(rcPath)
+	rcPath := path.Join("testdata", "todo", "cdm.dialogrc")
+	data, err := dialogFixtures.ReadFile(rcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := ParseDialogRCReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("Failed to parse %s: %v", rcPath, err)
 	}
@@ -30,8 +38,12 @@ func TestParseDialogRCSimple(t *testing.T) {
 }
 
 func TestParseDialogRCEdgeCases(t *testing.T) {
-	rcPath := filepath.Join("testdata", "todo", "edge_cases.dialogrc")
-	rc, err := ParseDialogRC(rcPath)
+	rcPath := path.Join("testdata", "todo", "edge_cases.dialogrc")
+	data, err := dialogFixtures.ReadFile(rcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := ParseDialogRCReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("Failed to parse %s: %v", rcPath, err)
 	}
@@ -89,8 +101,12 @@ func TestParseDialogRCEdgeCases(t *testing.T) {
 }
 
 func TestParseDialogRCDefault(t *testing.T) {
-	rcPath := filepath.Join("testdata", "todo", "default.dialogrc")
-	rc, err := ParseDialogRC(rcPath)
+	rcPath := path.Join("testdata", "todo", "default.dialogrc")
+	data, err := dialogFixtures.ReadFile(rcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := ParseDialogRCReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("Failed to parse %s: %v", rcPath, err)
 	}
@@ -119,5 +135,23 @@ func TestParseDialogRCDefault(t *testing.T) {
 		if attr.Highlight != true {
 			t.Errorf("Expected button_key_active_color Highlight ON")
 		}
+	}
+}
+
+//go:embed testdata/todo
+var dialogFixtures embed.FS
+
+func TestParseDialogRCFileAdapter(t *testing.T) {
+	data, err := dialogFixtures.ReadFile("testdata/todo/cdm.dialogrc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "theme.dialogrc")
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := ParseDialogRC(file)
+	if err != nil || theme.Attributes["screen_color"].Foreground != "BLUE" {
+		t.Fatalf("theme=%v error=%v", theme, err)
 	}
 }

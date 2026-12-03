@@ -14,20 +14,12 @@ import (
 	"github.com/arran4/gocdm/config"
 )
 
-var (
+const (
 	X11SessionsDir     = "/etc/X11/Sessions"
 	XSessionsDir       = "/usr/share/xsessions"
 	WaylandSessionsDir = "/usr/share/wayland-sessions"
 	ShellsFile         = "/etc/shells"
-	discoveryGeteuid   = os.Geteuid
 )
-
-var postParseDesktopHooks []func(string, *Discoverer) string
-
-// RegisterPostParseDesktopHook allows external modules (like wayland wrappers) to register hooks to modify the exec command.
-func RegisterPostParseDesktopHook(hook func(string, *Discoverer) string) {
-	postParseDesktopHooks = append(postParseDesktopHooks, hook)
-}
 
 type Session struct {
 	Name         string
@@ -40,9 +32,12 @@ type Session struct {
 }
 
 type Discoverer struct {
-	ExecLookPath func(string) (string, error)
-	ShellsFile   string
-	OpenShells   func(string) (io.ReadCloser, error)
+	X11Dir, XSessionsDir, WaylandDir string
+	WaylandWrappers                  []string
+	RewriteExec                      func(string, *Discoverer) string
+	ExecLookPath                     func(string) (string, error)
+	ShellsFile                       string
+	OpenShells                       func(string) (io.ReadCloser, error)
 }
 
 func NewDiscoverer() *Discoverer {
@@ -54,6 +49,8 @@ func NewDiscoverer() *Discoverer {
 	cache := make(map[string]result)
 
 	return &Discoverer{
+		X11Dir: X11SessionsDir, XSessionsDir: XSessionsDir, WaylandDir: WaylandSessionsDir,
+		WaylandWrappers: defaultWaylandWrappers(), RewriteExec: rewriteDesktopCommand,
 		ShellsFile: ShellsFile,
 		OpenShells: func(path string) (io.ReadCloser, error) {
 			return os.Open(path)
@@ -94,7 +91,7 @@ func (d *Discoverer) Discover(userHome string) ([]Session, error) {
 
 	// 1. User specific sessions (Highest priority)
 	if userHome != "" {
-		rejectSymlinks := discoveryGeteuid() == 0
+		rejectSymlinks := os.Geteuid() == 0
 
 		// ~/.xsession, ~/.xinitrc
 		userSessions, err := d.discoverUserSessions(userHome, rejectSymlinks)
@@ -260,7 +257,7 @@ func (d *Discoverer) discoverCustomSessionsWithPolicy(dir string, sessionType st
 }
 
 func (d *Discoverer) discoverX11Sessions() ([]Session, error) {
-	dir := X11SessionsDir
+	dir := d.X11Dir
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -282,11 +279,11 @@ func (d *Discoverer) discoverX11Sessions() ([]Session, error) {
 }
 
 func (d *Discoverer) discoverXSessions() ([]Session, error) {
-	return d.discoverCustomSessions(XSessionsDir, "X")
+	return d.discoverCustomSessions(d.XSessionsDir, "X")
 }
 
 func (d *Discoverer) discoverWaylandSessions() ([]Session, error) {
-	return d.discoverCustomSessions(WaylandSessionsDir, "W")
+	return d.discoverCustomSessions(d.WaylandDir, "W")
 }
 
 func (d *Discoverer) discoverShellSessions() ([]Session, error) {
@@ -459,8 +456,8 @@ func (d *Discoverer) parseDesktopFile(path string, defaultType string) (Session,
 
 	execCmd = stripFreedesktopExecVariables(execCmd)
 
-	for _, hook := range postParseDesktopHooks {
-		execCmd = hook(execCmd, d)
+	if d.RewriteExec != nil {
+		execCmd = d.RewriteExec(execCmd, d)
 	}
 
 	// Check TryExec if present

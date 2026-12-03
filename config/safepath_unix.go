@@ -14,8 +14,6 @@ import (
 
 const maxSafeUserFileSize = 1 << 20 // 1 MiB
 
-var safePathGeteuid = os.Geteuid
-
 func validateRelUserPath(relPath string) ([]string, error) {
 	if relPath == "" {
 		return nil, fmt.Errorf("relative path cannot be empty")
@@ -48,7 +46,7 @@ func SafeReadUserFile(homeDir, relPath string, expectedUID int, allowRootOwned b
 		return nil, err
 	}
 
-	enforceUID := safePathGeteuid() == 0 && expectedUID > 0
+	enforceUID := os.Geteuid() == 0 && expectedUID > 0
 
 	curFD, err := unix.Open(homeDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {

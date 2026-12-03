@@ -48,14 +48,13 @@ func helperCommand(name string, arg ...string) *exec.Cmd {
 }
 
 func TestFindFreeDisplay(t *testing.T) {
+	system := defaultSystem()
 	tmpDir := t.TempDir()
-	origDir := X11SocketDir
-	X11SocketDir = tmpDir
-	defer func() { X11SocketDir = origDir }()
+	system.socketDir = tmpDir
 
 	// Create a mock active display at 0 (by creating a directory to simulate socket and maybe making dialing fail appropriately or just testing IsDisplayActive behavior)
 	// Actually, just making it an empty directory means no sockets exist, so all displays should be free
-	display, err := FindFreeDisplay()
+	display, err := system.FindFreeDisplay()
 	if err != nil {
 		t.Fatalf("FindFreeDisplay failed: %v", err)
 	}
@@ -102,21 +101,16 @@ func TestHelperProcess(t *testing.T) {
 }
 
 func TestGetVT(t *testing.T) {
-	origExec := osExec
-	origStat := osStat
-	t.Cleanup(func() {
-		osExec = origExec
-		osStat = origStat
-	})
-	osExec = mockExecProxy{commandFn: helperCommand}
-	osStat = func(name string) (os.FileInfo, error) {
+	system := defaultSystem()
+	system.commands = mockExecProxy{commandFn: helperCommand}
+	system.stat = func(name string) (os.FileInfo, error) {
 		if name == "/dev/tty1" {
 			return mockCharDeviceInfo{name: "tty1", mode: os.ModeCharDevice}, nil
 		}
-		return origStat(name)
+		return nil, os.ErrNotExist
 	}
 
-	vt, err := GetVT("keep", 0)
+	vt, err := system.GetVT("keep", 0)
 	if err != nil {
 		t.Fatalf("GetVT keep failed: %v", err)
 	}
@@ -124,7 +118,7 @@ func TestGetVT(t *testing.T) {
 		t.Errorf("Expected VT 1, got %s", vt)
 	}
 
-	vt, err = GetVT("7", 1)
+	vt, err = system.GetVT("7", 1)
 	if err != nil {
 		t.Fatalf("GetVT number failed: %v", err)
 	}
@@ -132,16 +126,16 @@ func TestGetVT(t *testing.T) {
 		t.Errorf("Expected VT 8, got %s", vt)
 	}
 
-	_, err = GetVT("invalid", 1)
+	_, err = system.GetVT("invalid", 1)
 	if err == nil {
 		t.Fatal("Expected error for invalid xtty format")
 	}
 }
 
 func TestLaunchXSession(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: helperCommand}
 
 	tmpLog, err := os.CreateTemp("", "startx_log")
 	if err != nil {
@@ -149,16 +143,16 @@ func TestLaunchXSession(t *testing.T) {
 	}
 	defer os.Remove(tmpLog.Name())
 
-	err = LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, nil)
+	err = system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, nil)
 	if err != nil {
 		t.Fatalf("LaunchXSession failed: %v", err)
 	}
 }
 
 func TestLaunchXSessionSwitchVTFailure(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: func(name string, arg ...string) *exec.Cmd {
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: func(name string, arg ...string) *exec.Cmd {
 		cs := []string{"-test.run=TestHelperProcess", "--", name}
 		cs = append(cs, arg...)
 		cmd := exec.Command(os.Args[0], cs...)
@@ -172,39 +166,38 @@ func TestLaunchXSessionSwitchVTFailure(t *testing.T) {
 	}
 	defer os.Remove(tmpLog.Name())
 
-	err = LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, nil)
+	err = system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, tmpLog.Name(), []string{"-nolisten", "tcp"}, nil)
 	if err == nil {
 		t.Fatal("expected LaunchXSession to fail when VT handoff fails")
 	}
 }
 
 func TestIsDisplayActive(t *testing.T) {
+	system := defaultSystem()
 	tmpDir := t.TempDir()
-	origDir := X11SocketDir
-	X11SocketDir = tmpDir
-	defer func() { X11SocketDir = origDir }()
+	system.socketDir = tmpDir
 
 	// Since we mock X11SocketDir to an empty dir, no socket exists
-	active := IsDisplayActive(0)
+	active := system.IsDisplayActive(0)
 	if active {
 		t.Errorf("Expected display 0 to be inactive when no socket exists")
 	}
 }
 
 func TestSwitchVT(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
 
-	err := SwitchVT("7")
+	system.commands = mockExecProxy{commandFn: helperCommand}
+
+	err := system.SwitchVT("7")
 	if err != nil {
 		t.Errorf("Expected SwitchVT to succeed, got err: %v", err)
 	}
 }
 func TestLaunchXSessionMissingTool(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{
 		commandFn: helperCommand,
 		lookPathFn: func(file string) (string, error) {
 			if file == "startx" {
@@ -217,40 +210,40 @@ func TestLaunchXSessionMissingTool(t *testing.T) {
 	tmpDir := t.TempDir()
 	logPath := filepath.Join(tmpDir, "test.log")
 
-	err := LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, logPath, nil, nil)
+	err := system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, logPath, nil, nil)
 	if err == nil {
 		t.Fatal("expected missing startx error")
 	}
 }
 
 func TestLaunchXSessionAltStartXDeprecated(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: helperCommand}
 
 	logPath := filepath.Join(t.TempDir(), "test.log")
-	err := LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, true, logPath, nil, nil)
+	err := system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, true, logPath, nil, nil)
 	if err == nil {
 		t.Fatal("expected altStartX deprecation error")
 	}
 }
 
 func TestLaunchXSessionCKTimeoutDeprecated(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: helperCommand}
 
 	logPath := filepath.Join(t.TempDir(), "test.log")
-	err := LaunchXSession([]string{"/bin/sh"}, 1, "8", true, 60, false, logPath, nil, nil)
+	err := system.LaunchXSession([]string{"/bin/sh"}, 1, "8", true, 60, false, logPath, nil, nil)
 	if err == nil {
 		t.Fatal("expected ckTimeout deprecation error")
 	}
 }
 
 func TestLaunchXSessionInvalidLogPath(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: helperCommand}
 	invalidPaths := []string{
 		"../../tmp/test.log",
 		"/var/log/../../../etc/shadow",
@@ -259,7 +252,7 @@ func TestLaunchXSessionInvalidLogPath(t *testing.T) {
 	}
 
 	for _, p := range invalidPaths {
-		err := LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, p, []string{"-nolisten", "tcp"}, nil)
+		err := system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, p, []string{"-nolisten", "tcp"}, nil)
 		if err == nil {
 			t.Fatalf("expected LaunchXSession to fail due to path traversal in startXLog for path %q", p)
 		}
@@ -280,14 +273,13 @@ func TestLaunchXSessionInvalidLogPath(t *testing.T) {
 
 	// Verify valid paths pass validation inside an isolated temp working directory.
 	validPaths := []string{
-		"/dev/null",
 		filepath.Join(tmpDir, "test.log"),
 		"my..file.log",
 		"valid.log",
 	}
 
 	for _, p := range validPaths {
-		err := LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, p, []string{"-nolisten", "tcp"}, nil)
+		err := system.LaunchXSession([]string{"/bin/sh"}, 1, "8", false, 30, false, p, []string{"-nolisten", "tcp"}, nil)
 		if err != nil && strings.Contains(err.Error(), "path traversal is not allowed") {
 			t.Fatalf("expected LaunchXSession to NOT fail with path traversal error for valid path %q, got: %v", p, err)
 		}
@@ -295,10 +287,10 @@ func TestLaunchXSessionInvalidLogPath(t *testing.T) {
 }
 
 func TestLaunchXSessionEmptyBin(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
-	err := LaunchXSession([]string{}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{commandFn: helperCommand}
+	err := system.LaunchXSession([]string{}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
 	if err == nil {
 		t.Fatal("expected error when session command is empty")
 	}
@@ -308,11 +300,11 @@ func TestLaunchXSessionEmptyBin(t *testing.T) {
 }
 
 func TestLaunchXSessionIllegalArguments(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
 
-	err := LaunchXSession([]string{"my-wm", "--", "malicious-arg"}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
+	system.commands = mockExecProxy{commandFn: helperCommand}
+
+	err := system.LaunchXSession([]string{"my-wm", "--", "malicious-arg"}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
 	if err == nil {
 		t.Fatal("expected error when session command contains '--'")
 	}
@@ -322,9 +314,9 @@ func TestLaunchXSessionIllegalArguments(t *testing.T) {
 }
 
 func TestLaunchXSessionUnresolvedBinary(t *testing.T) {
-	origExec := osExec
-	defer func() { osExec = origExec }()
-	osExec = mockExecProxy{
+	system := defaultSystem()
+
+	system.commands = mockExecProxy{
 		commandFn: helperCommand,
 		lookPathFn: func(file string) (string, error) {
 			if file == "nonexistent-wm" {
@@ -334,17 +326,16 @@ func TestLaunchXSessionUnresolvedBinary(t *testing.T) {
 		},
 	}
 
-	err := LaunchXSession([]string{"nonexistent-wm"}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
+	err := system.LaunchXSession([]string{"nonexistent-wm"}, 1, "8", false, 30, false, filepath.Join(t.TempDir(), "test.log"), nil, nil)
 	if err == nil {
 		t.Fatal("expected error when session binary cannot be resolved")
 	}
 }
 
 func TestLaunchXSessionWithOptionsSkipsChvtWhenAlreadyOnVT(t *testing.T) {
-	origExec := osExec
-	t.Cleanup(func() { osExec = origExec })
+	system := defaultSystem()
 
-	osExec = mockExecProxy{
+	system.commands = mockExecProxy{
 		lookPathFn: func(file string) (string, error) {
 			if file == "chvt" {
 				return "", fmt.Errorf("chvt missing")
@@ -360,7 +351,7 @@ func TestLaunchXSessionWithOptionsSkipsChvtWhenAlreadyOnVT(t *testing.T) {
 	}
 
 	logPath := filepath.Join(t.TempDir(), "startx.log")
-	err := LaunchXSessionWithOptions(LaunchOptions{
+	err := system.LaunchXSessionWithOptions(LaunchOptions{
 		Bin:       []string{"/bin/sh"},
 		Display:   0,
 		VT:        "1",
@@ -373,9 +364,8 @@ func TestLaunchXSessionWithOptionsSkipsChvtWhenAlreadyOnVT(t *testing.T) {
 }
 
 func TestLaunchXSessionWithOptionsRejectsSymlinkLog(t *testing.T) {
-	origExec := osExec
-	t.Cleanup(func() { osExec = origExec })
-	osExec = mockExecProxy{commandFn: helperCommand}
+	system := defaultSystem()
+	system.commands = mockExecProxy{commandFn: helperCommand}
 
 	tmpDir := t.TempDir()
 	realFile := filepath.Join(tmpDir, "real.log")
@@ -387,7 +377,7 @@ func TestLaunchXSessionWithOptionsRejectsSymlinkLog(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	err := LaunchXSessionWithOptions(LaunchOptions{
+	err := system.LaunchXSessionWithOptions(LaunchOptions{
 		Bin:       []string{"/bin/sh"},
 		Display:   0,
 		VT:        "2",

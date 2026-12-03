@@ -1,47 +1,29 @@
 package config
 
 import (
+	"embed"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-func TestLoadConfig(t *testing.T) {
-	content := `
-dialogrc="/tmp/dialogrc"
-countfrom=1
-display=1
-xtty="8"
-locktty=yes
-consolekit=no
-cktimeout=60
-altstartx=yes
-startxlog="/tmp/log"
-binlist=("a" "b")
-namelist=("A" "B")
-flaglist=("X" "C")
-serverargs=("-a" "-b")
-`
-	tmpfile, err := os.CreateTemp("", "cdmrc")
+//go:embed testdata/config/*
+var configFixtures embed.FS
+
+func TestReadConfig(t *testing.T) {
+	t.Parallel()
+	file, err := configFixtures.Open("testdata/config/complete.cdmrc")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(tmpfile.Name())
-
-	if _, err := tmpfile.Write([]byte(content)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tmpfile.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := LoadConfig(tmpfile.Name())
+	defer file.Close()
+	cfg, err := ReadConfig(file)
 	if err != nil {
-		t.Fatalf("LoadConfig failed: %v", err)
+		t.Fatal(err)
 	}
-
 	expected := &Config{
 		DialogRC:           "/tmp/dialogrc",
 		CountFrom:          1,
@@ -65,84 +47,60 @@ serverargs=("-a" "-b")
 }
 
 func TestLoadConfigWithSpace(t *testing.T) {
-	content := `
-countfrom=1
-`
-	tmpDir, err := os.MkdirTemp("", "cdm test")
+	t.Parallel()
+	data, err := configFixtures.ReadFile("testdata/config/count.cdmrc")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(tmpDir)
-
-	tmpfile := filepath.Join(tmpDir, "config with space")
-	if err := os.WriteFile(tmpfile, []byte(content), 0o644); err != nil {
+	path := filepath.Join(t.TempDir(), "config with space")
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-
-	cfg, err := LoadConfig(tmpfile)
+	cfg, err := LoadConfig(path)
 	if err != nil {
-		t.Fatalf("LoadConfig failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if cfg.CountFrom != 1 {
-		t.Errorf("Expected CountFrom 1, got %d", cfg.CountFrom)
-	}
-	if cfg.ConsoleKitExplicit {
-		t.Errorf("Expected ConsoleKitExplicit false when consolekit is omitted")
+	if cfg.CountFrom != 1 || cfg.ConsoleKitExplicit {
+		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
 
-func TestLoadConfigMalformedArray(t *testing.T) {
-	content := `binlist="a" "b"`
-	p := filepath.Join(t.TempDir(), "cdmrc")
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := LoadConfig(p)
-	if err == nil || !strings.Contains(err.Error(), "malformed array") {
-		t.Fatalf("expected malformed array error, got %v", err)
-	}
-}
-
-func TestLoadConfigMismatchedLists(t *testing.T) {
-	content := `
-binlist=("a" "b")
-namelist=("A")
-`
-	p := filepath.Join(t.TempDir(), "cdmrc")
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := LoadConfig(p)
-	if err == nil || !strings.Contains(err.Error(), "namelist length") {
-		t.Fatalf("expected namelist mismatch error, got %v", err)
+func TestLoadConfigInvalid(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, want string }{{"malformed", "malformed array"}, {"mismatch", "namelist length"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			loader := NewLoader(ConfigPaths{}, configFixtures)
+			_, err := loader.Load("testdata/config/" + tt.name + ".cdmrc")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("wanted %q, got %v", tt.want, err)
+			}
+		})
 	}
 }
 
 func TestLoadConfigDefaultDiscoveryOrder(t *testing.T) {
-	home := t.TempDir()
-	xdg := filepath.Join(home, ".config")
-	if err := os.MkdirAll(filepath.Join(xdg, "cdm"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", xdg)
-
-	xdgPath := filepath.Join(xdg, "cdm", "cdmrc")
-	homePath := filepath.Join(home, ".cdmrc")
-	if err := os.WriteFile(xdgPath, []byte("countfrom=2\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(homePath, []byte("countfrom=3\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := LoadConfig("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.CountFrom != 3 {
-		t.Fatalf("expected HOME .cdmrc precedence, got countfrom=%d", cfg.CountFrom)
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		paths ConfigPaths
+		files fstest.MapFS
+		want  int
+	}{
+		{"home first", ConfigPaths{Home: "home", XDGConfigHome: "xdg", System: "system"}, fstest.MapFS{"home/.cdmrc": {Data: []byte("countfrom=3")}, "xdg/cdm/cdmrc": {Data: []byte("countfrom=2")}, "system": {Data: []byte("countfrom=1")}}, 3},
+		{"xdg fallback", ConfigPaths{Home: "home", XDGConfigHome: "xdg", System: "system"}, fstest.MapFS{"xdg/cdm/cdmrc": {Data: []byte("countfrom=2")}, "system": {Data: []byte("countfrom=1")}}, 2},
+		{"system fallback", ConfigPaths{Home: "home", System: "system"}, fstest.MapFS{"system": {Data: []byte("countfrom=1")}}, 1},
+		{"absent sources", ConfigPaths{Home: "home", System: "system"}, fstest.MapFS{}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := NewLoader(tt.paths, tt.files).Load("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.CountFrom != tt.want {
+				t.Fatalf("countfrom=%d, want %d", cfg.CountFrom, tt.want)
+			}
+		})
 	}
 }

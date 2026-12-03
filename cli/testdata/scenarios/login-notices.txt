@@ -1,0 +1,2 @@
+Last login: Thu Nov 19 on tty2
+   ASCII MOTD

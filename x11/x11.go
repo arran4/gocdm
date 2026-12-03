@@ -1,6 +1,7 @@
 package x11
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -12,32 +13,24 @@ import (
 	"syscall"
 )
 
-type execProxy interface {
+type Commands interface {
 	Command(name string, arg ...string) *exec.Cmd
 	LookPath(file string) (string, error)
 }
 
 type realExecProxy struct{}
 
-var ExecCommand = exec.Command
-var osStat = os.Stat
-
 func (realExecProxy) Command(name string, arg ...string) *exec.Cmd {
-	return ExecCommand(name, arg...)
+	return exec.Command(name, arg...)
 }
 
 func (realExecProxy) LookPath(file string) (string, error) {
 	return exec.LookPath(file)
 }
 
-var osExec execProxy = realExecProxy{}
-
-// X11SocketDir is the directory where X11 unix sockets are stored. Exposed for mocking in tests.
-var X11SocketDir = "/tmp/.X11-unix"
-
-func ensureTool(tool string) error {
-	if _, err := osExec.LookPath(tool); err != nil {
-		return fmt.Errorf("required tool %q not found in PATH", tool)
+func (system *System) ensureTool(tool string) error {
+	if _, err := system.commands.LookPath(tool); err != nil {
+		return fmt.Errorf("required tool %q not found in PATH: %w", tool, err)
 	}
 	return nil
 }
@@ -45,7 +38,7 @@ func ensureTool(tool string) error {
 // isSecureTTYPath validates that the provided string is a valid virtual terminal path.
 // It must reside securely in /dev/ (no subdirectories), start with "/dev/tty",
 // be followed by a valid number, and actually be a character device on the filesystem.
-func isSecureTTYPath(path string) bool {
+func (system *System) isSecureTTYPath(path string) bool {
 	if !strings.HasPrefix(path, "/dev/tty") || strings.Contains(path[8:], "/") {
 		return false
 	}
@@ -60,7 +53,7 @@ func isSecureTTYPath(path string) bool {
 		}
 	}
 
-	info, err := osStat(path)
+	info, err := system.stat(path)
 	if err != nil {
 		return false
 	}
@@ -68,22 +61,22 @@ func isSecureTTYPath(path string) bool {
 }
 
 // IsDisplayActive checks if the given display number is active.
-func IsDisplayActive(display int) bool {
-	socketPath := fmt.Sprintf("%s/X%d", X11SocketDir, display)
+func (system *System) IsDisplayActive(display int) bool {
+	socketPath := fmt.Sprintf("%s/X%d", system.socketDir, display)
 
 	// Try abstract socket first (Linux)
 	abstractPath := fmt.Sprintf("@%s", socketPath)
-	if conn, err := net.Dial("unix", abstractPath); err == nil {
+	if conn, err := system.dial("unix", abstractPath); err == nil {
 		conn.Close()
 		return true
 	}
 
 	// Try traditional socket file
-	if _, err := os.Stat(socketPath); os.IsNotExist(err) {
+	if _, err := system.stat(socketPath); os.IsNotExist(err) {
 		return false // No socket file, display is inactive
 	}
 
-	conn, err := net.Dial("unix", socketPath)
+	conn, err := system.dial("unix", socketPath)
 	if err == nil {
 		conn.Close()
 		return true // Connection successful, display is active
@@ -103,8 +96,8 @@ func IsDisplayActive(display int) bool {
 }
 
 // SwitchVT switches the virtual terminal to the given VT number.
-func SwitchVT(vt string) error {
-	cmd := osExec.Command("chvt", vt)
+func (system *System) SwitchVT(vt string) error {
+	cmd := system.commands.Command("chvt", vt)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to switch to VT %s: %w", vt, err)
 	}
@@ -112,9 +105,9 @@ func SwitchVT(vt string) error {
 }
 
 // FindFreeDisplay finds the first available X display number starting from 0.
-func FindFreeDisplay() (int, error) {
+func (system *System) FindFreeDisplay() (int, error) {
 	for i := 0; i < 7; i++ {
-		if !IsDisplayActive(i) {
+		if !system.IsDisplayActive(i) {
 			return i, nil
 		}
 	}
@@ -124,16 +117,16 @@ func FindFreeDisplay() (int, error) {
 // GetVT returns the VT number to use.
 // xtty is the configured XTTY setting (e.g. "7" or "keep").
 // display is the X display number.
-func GetVT(xtty string, display int) (string, error) {
+func (system *System) GetVT(xtty string, display int) (string, error) {
 	if xtty == "keep" {
 		// Use current TTY
-		cmd := osExec.Command("tty")
+		cmd := system.commands.Command("tty")
 		out, err := cmd.Output()
 		if err != nil {
 			return "", err
 		}
 		s := strings.TrimSpace(string(out))
-		if isSecureTTYPath(s) {
+		if system.isSecureTTYPath(s) {
 			return strings.TrimPrefix(s, "/dev/tty"), nil
 		}
 		return "", fmt.Errorf("invalid tty: %s", s)
@@ -173,8 +166,8 @@ type LaunchOptions struct {
 // altStartX: whether to use alternate startx launch method.
 // startXLog: path to log file.
 // serverArgs: additional arguments for X server.
-func LaunchXSession(bin []string, display int, vt string, consoleKit bool, ckTimeout int, altStartX bool, startXLog string, serverArgs []string, env []string) error {
-	return LaunchXSessionWithOptions(LaunchOptions{
+func (system *System) LaunchXSession(bin []string, display int, vt string, consoleKit bool, ckTimeout int, altStartX bool, startXLog string, serverArgs []string, env []string) error {
+	return system.LaunchXSessionWithOptions(LaunchOptions{
 		Bin:        bin,
 		Display:    display,
 		VT:         vt,
@@ -188,11 +181,11 @@ func LaunchXSession(bin []string, display int, vt string, consoleKit bool, ckTim
 }
 
 // LaunchXSessionWithOptions launches an X session using the provided LaunchOptions.
-func LaunchXSessionWithOptions(opts LaunchOptions) error {
-	return launchXSessionWithSignals(opts, nil)
+func (system *System) LaunchXSessionWithOptions(opts LaunchOptions) error {
+	return system.launchXSessionWithSignals(opts, nil)
 }
 
-func launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) error {
+func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) (result error) {
 	bin := opts.Bin
 	display := opts.Display
 	vt := opts.VT
@@ -211,7 +204,7 @@ func launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) er
 		}
 	}
 
-	resolvedBin, err := osExec.LookPath(bin[0])
+	resolvedBin, err := system.commands.LookPath(bin[0])
 	if err != nil {
 		return fmt.Errorf("failed to resolve session executable %q: %w", bin[0], err)
 	}
@@ -228,21 +221,21 @@ func launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) er
 	}
 	needVTSwitch := opts.CurrentVT == "" || opts.CurrentVT != vt
 	if needVTSwitch {
-		if err := ensureTool("chvt"); err != nil {
+		if err := system.ensureTool("chvt"); err != nil {
 			return err
 		}
 	}
-	if err := ensureTool("startx"); err != nil {
+	if err := system.ensureTool("startx"); err != nil {
 		return err
 	}
 	if consoleKit {
-		if err := ensureTool("ck-launch-session"); err != nil {
+		if err := system.ensureTool("ck-launch-session"); err != nil {
 			return err
 		}
 	}
 
 	if needVTSwitch {
-		if err := SwitchVT(vt); err != nil {
+		if err := system.SwitchVT(vt); err != nil {
 			return fmt.Errorf("failed VT handoff before launching X session: %w", err)
 		}
 	}
@@ -259,7 +252,7 @@ func launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) er
 	cmdArgs = append(cmdArgs, "--")
 	cmdArgs = append(cmdArgs, xArgs...)
 
-	cmd := osExec.Command("startx", cmdArgs...)
+	cmd := system.commands.Command("startx", cmdArgs...)
 	cmd.SysProcAttr = newSysProcAttrWithCred(opts.UID, opts.GID, opts.Groups)
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
@@ -278,7 +271,11 @@ func launchXSessionWithSignals(opts LaunchOptions, testSigs <-chan os.Signal) er
 	if err != nil {
 		return err
 	}
-	defer func() { _ = outfile.Close() }()
+	defer func() {
+		if err := outfile.Close(); err != nil {
+			result = errors.Join(result, fmt.Errorf("close X11 log: %w", err))
+		}
+	}()
 	cmd.Stdout = outfile
 	cmd.Stderr = outfile
 

@@ -15,14 +15,17 @@ import (
 
 	"github.com/arran4/gocdm/config"
 	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
-var kernelGeteuid = os.Geteuid
-
 func accountCredential(acct *config.AccountInfo) (*syscall.Credential, error) {
-	if kernelGeteuid() != 0 {
+	if os.Geteuid() != 0 {
 		return nil, nil
 	}
+	return buildAccountCredential(acct)
+}
+
+func buildAccountCredential(acct *config.AccountInfo) (*syscall.Credential, error) {
 	if acct == nil || acct.UID < 0 || acct.GID < 0 {
 		return nil, fmt.Errorf("refusing to launch session as root without a valid authenticated account")
 	}
@@ -43,7 +46,7 @@ func accountCredential(acct *config.AccountInfo) (*syscall.Credential, error) {
 }
 
 func controllingTTYFGPgrp(f *os.File) (int, int, bool) {
-	if f == nil || !IsTerminal(int(f.Fd())) {
+	if f == nil || !term.IsTerminal(int(f.Fd())) {
 		return 0, 0, false
 	}
 	fd := int(f.Fd())
@@ -208,8 +211,8 @@ func saveStateAsUser(acct *config.AccountInfo, lastSession string) error {
 	if acct == nil {
 		return fmt.Errorf("account info is required to save state")
 	}
-	if kernelGeteuid() != 0 || acct.UID == 0 {
-		return SaveStateFn(acct.HomeDir, lastSession, acct.UID)
+	if os.Geteuid() != 0 || acct.UID == 0 {
+		return config.SafeSaveStateAt(acct.HomeDir, lastSession, acct.UID)
 	}
 
 	cred, err := accountCredential(acct)
