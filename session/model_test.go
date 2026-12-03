@@ -53,6 +53,11 @@ func TestConfiguredIdentityUsesKindAndArguments(t *testing.T) {
 	if first != quoted || first == otherKind || first == otherArgs {
 		t.Fatalf("identity collision or unstable quoting: %q %q %q %q", first, quoted, otherKind, otherArgs)
 	}
+	for _, command := range []string{"", `""`} {
+		if _, err := ConfiguredID(Console, command); err == nil {
+			t.Fatalf("empty executable accepted: %q", command)
+		}
+	}
 	if _, err := ConfiguredID(Console, `command "unterminated`); err == nil {
 		t.Fatal("invalid command accepted")
 	}

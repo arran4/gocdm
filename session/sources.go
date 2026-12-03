@@ -279,7 +279,7 @@ func (discoverer *Discoverer) discoverShellSessions() (sessions []Session, resul
 		if canonical, err := filepath.EvalSymlinks(resolved); err == nil {
 			resolved = canonical
 		}
-		sessions = append(sessions, Session{ID: ID("shell:v1:C:" + filepath.Clean(resolved)), Name: filepath.Base(path), Exec: path, Path: discoverer.ShellsFile, Type: Console, IsShell: true})
+		sessions = append(sessions, Session{ID: ID("shell:v1:C:" + filepath.Clean(resolved) + ":" + filepath.Base(path)), Name: filepath.Base(path), Exec: path, Path: discoverer.ShellsFile, Type: Console, IsShell: true})
 	}
 	return sessions, scanner.Err()
 }

@@ -169,7 +169,7 @@ func (d *Discoverer) parseDesktopReader(reader io.Reader, path string, defaultTy
 	if err != nil {
 		return Session{}, &unusableDesktop{cause: fmt.Errorf("invalid Exec: %w", err)}
 	}
-	if len(arguments) == 0 {
+	if len(arguments) == 0 || arguments[0] == "" {
 		return Session{}, &unusableDesktop{cause: fmt.Errorf("Exec has no command")}
 	}
 	executable := arguments[0]

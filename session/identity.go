@@ -24,6 +24,9 @@ func ConfiguredID(kind Kind, command string) (ID, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(arguments) == 0 || arguments[0] == "" {
+		return "", fmt.Errorf("session command is empty")
+	}
 	// JSON encoding of a string slice cannot fail and preserves argument borders.
 	encoded, _ := json.Marshal(arguments)
 	digest := sha256.Sum256(encoded)
