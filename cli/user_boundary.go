@@ -84,7 +84,7 @@ func InternalUserOperation() (int, bool) {
 		err = errors.New("unknown internal user operation")
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Session %s: %v\n", operation, err)
+		fmt.Fprintf(os.Stderr, "Session %s: %q\n", operation, err.Error())
 		var child *exec.ExitError
 		if errors.As(err, &child) && child.ExitCode() > 0 {
 			return child.ExitCode(), true

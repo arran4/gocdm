@@ -83,7 +83,7 @@ func (err *unusableDesktop) Error() string { return err.cause.Error() }
 func (err *unusableDesktop) Unwrap() error { return err.cause }
 
 func (d *Discoverer) parseDesktopFile(path string, defaultType Kind) (candidate Session, result error) {
-	file, err := os.Open(path)
+	file, err := openDesktopEntry(path)
 	if err != nil {
 		return Session{}, err
 	}
@@ -92,6 +92,13 @@ func (d *Discoverer) parseDesktopFile(path string, defaultType Kind) (candidate 
 			result = errors.Join(result, fmt.Errorf("close desktop entry: %w", err))
 		}
 	}()
+	info, err := file.Stat()
+	if err != nil {
+		return Session{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Session{}, &unusableDesktop{cause: fmt.Errorf("desktop entry is not a regular file")}
+	}
 	return d.parseDesktopReader(file, path, defaultType)
 }
 

@@ -135,6 +135,9 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 			}
 			plan.VT = "7"
 		}
+		if planner.deferUserResolution && !validVT(plan.VT) {
+			return plan, fmt.Errorf("invalid X11 virtual terminal %q", plan.VT)
+		}
 		if !plan.ExistingX {
 			plan.Args, err = ParseGraphicalExec(selected.Exec)
 			if err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -227,6 +228,80 @@ func TestKernelX11LogUsesAccountPermissions(t *testing.T) {
 				t.Fatalf("log permissions=%v", info.Mode().Perm())
 			}
 		})
+	}
+	if current, err := os.ReadFile(protected); err != nil || !bytes.Equal(current, want) {
+		t.Fatalf("protected log changed: %v", err)
+	}
+}
+
+func TestKernelX11LogRemainsUnprivilegedDuringPathChanges(t *testing.T) {
+	f := newBoundaryFixture(t)
+	f.install(t, "startx.sh", filepath.Join(f.bin, "startx"), 0700, true)
+	protectedDir := filepath.Join(f.root, "private")
+	allowedDir := filepath.Join(f.home, "allowed")
+	for _, directory := range []string{protectedDir, allowedDir} {
+		if err := os.Mkdir(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chown(allowedDir, f.account.UID, f.account.GID); err != nil {
+		t.Fatal(err)
+	}
+	protected := filepath.Join(protectedDir, "startx.log")
+	want := f.install(t, "theme", protected, 0600, false)
+	link := filepath.Join(f.home, "logdir")
+	if err := os.Symlink(allowedDir, link); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		for {
+			for _, target := range []string{protectedDir, allowedDir} {
+				select {
+				case <-stop:
+					done <- nil
+					return
+				default:
+				}
+				next := link + ".new"
+				if err := os.Symlink(target, next); err != nil {
+					done <- err
+					return
+				}
+				if err := os.Rename(next, link); err != nil {
+					done <- err
+					return
+				}
+				runtime.Gosched()
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	cfg := config.DefaultConfig()
+	cfg.ConsoleKit, cfg.StartXLog = false, filepath.Join(link, "startx.log")
+	request := userLaunchRequest{
+		Account: f.account,
+		Choice: SessionChoice{
+			Config:  cfg,
+			Session: session.Session{Type: session.X11, Name: "Synthetic X11", Exec: "/bin/sh"},
+		},
+		Plan:        LaunchPlan{Kind: session.X11, Display: 0, VT: "2", Args: []string{"/bin/sh"}},
+		Environment: []string{"PATH=" + f.bin},
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		var stderr bytes.Buffer
+		code, err := runAuthenticatedProgram(ctx, request, Streams{In: strings.NewReader(""), Out: io.Discard, Err: &stderr})
+		if err != nil || (code != 0 && !strings.Contains(stderr.String(), "permission denied")) {
+			t.Fatalf("launch %d: status=%d err=%v stderr=%q", attempt, code, err, stderr.String())
+		}
 	}
 	if current, err := os.ReadFile(protected); err != nil || !bytes.Equal(current, want) {
 		t.Fatalf("protected log changed: %v", err)
