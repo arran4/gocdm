@@ -1,0 +1,11 @@
+{{- if .Site.Params.BookSearch }}
+<script>
+  // Hugo Book marks the input required while loading the index, then searches
+  // the current value. Skip its input handler until the index is ready.
+  document.addEventListener('input', (event) => {
+    if (event.target.id === 'book-search-input' && event.target.required) {
+      event.stopPropagation();
+    }
+  }, { capture: true });
+</script>
+{{- end }}
