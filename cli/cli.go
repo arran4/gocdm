@@ -58,6 +58,7 @@ func RunSession(request Selection, opts ...any) (result error) {
 	process := defaultProcessContext()
 	configure := ConfigurationOperation(loadInvocationConfig)
 	authenticate := AuthenticationOperation(authenticateAccount)
+	systemPAM := true
 	selectSession := SelectionOperation(chooseSession)
 	planSession := PlanningOperation(planSessionLaunch)
 	execute := ExecutionOperation(launchSelectedSession)
@@ -83,6 +84,7 @@ func RunSession(request Selection, opts ...any) (result error) {
 				return fmt.Errorf("nil AuthenticationOperation option")
 			}
 			authenticate = option
+			systemPAM = false
 		case SelectionOperation:
 			if option == nil {
 				return fmt.Errorf("nil SelectionOperation option")
@@ -131,6 +133,13 @@ func RunSession(request Selection, opts ...any) (result error) {
 	var account *config.AccountInfo
 	var transaction auth.LoginSession
 	if mode == ModeGettyLogin {
+		if systemPAM {
+			unlock, err := lockPAMThread()
+			if err != nil {
+				return err
+			}
+			defer unlock()
+		}
 		account, transaction, err = authenticate(ctx, request, cfg, streams)
 		if err != nil {
 			return err
