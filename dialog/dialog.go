@@ -67,21 +67,11 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		list.SetCurrentItem(defaultIdx)
 	}
 
-	// Calculate height based on options, max out at 20 or screen height - padding
-	height := len(options) + 4 // +2 for border, +2 for margin? Just +2 for border usually.
-	if height > 20 {
-		height = 20
-	}
-	width := 60
-
-	// Center the list
+	height := min(len(options)+4, 20)
+	menuColumn := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(nil, 0, 1, false).AddItem(list, height, 0, true).AddItem(nil, 0, 1, false)
 	flex := tview.NewFlex().
-		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(list, height, 1, true).
-			AddItem(nil, 0, 1, false), width, 1, true).
-		AddItem(nil, 0, 1, false)
+		AddItem(nil, 0, 1, false).AddItem(menuColumn, 60, 0, true).AddItem(nil, 0, 1, false)
 
 	applyScreenTheme(app, flex, rc)
 
@@ -101,6 +91,32 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 	rootFlex := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(flex, 0, 1, true).
 		AddItem(versionView, 1, 1, false)
+
+	diagnostics := findDiagnostics(opts)
+	indicator := diagnostics.indicator()
+	footerRows := 1
+	if indicator != nil {
+		indicator.SetBackgroundColor(flex.GetBackgroundColor())
+		rootFlex.AddItem(indicator, 1, 0, false)
+		footerRows++
+	}
+	paint := app.GetBeforeDrawFunc()
+	lastWidth, lastHeight := 0, 0
+	app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		if paint != nil {
+			paint(screen)
+		}
+		width, heightLimit := screen.Size()
+		if width != lastWidth || heightLimit != lastHeight {
+			lastWidth, lastHeight = width, heightLimit
+			flex.ResizeItem(menuColumn, min(60, width), 0)
+			menuColumn.ResizeItem(list, max(0, min(height, heightLimit-footerRows)), 0)
+			diagnostics.resizeIndicator(indicator, width)
+		}
+		return false
+	})
+
+	var loginRoot tview.Primitive
 
 	var selectedIdx = -1
 	var selectionError error
@@ -124,7 +140,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 					SetText(tview.Escape(detailText)).
 					AddButtons([]string{"OK"}).
 					SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-						app.SetRoot(rootFlex, true)
+						app.SetRoot(loginRoot, true)
 					})
 				app.SetRoot(modal, false)
 				return nil
@@ -133,7 +149,8 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		return event
 	})
 
-	err = runDialog(app, rootFlex, ctx)
+	loginRoot = diagnostics.bind(app, rootFlex, rc)
+	err = runDialog(app, loginRoot, ctx)
 
 	if err != nil {
 		return -1, err

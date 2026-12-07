@@ -40,8 +40,8 @@ func TestGraphicalSessionUsesActualLogindRegistration(t *testing.T) {
 					return tc.metadata, nil
 				},
 			}
-			err := probe.verifySession(context.Background(), LaunchPlan{Kind: session.X11, VT: "3"}, 1001, map[string]string{"XDG_SESSION_ID": tc.pamID})
-			if (err != nil) != tc.fail {
+			registered, err := probe.verifySession(context.Background(), LaunchPlan{Kind: session.X11, VT: "3"}, 1001, map[string]string{"XDG_SESSION_ID": tc.pamID})
+			if (err != nil) != tc.fail || registered != (!tc.missing && !tc.fail) {
 				t.Fatalf("result=%v, want failure=%v", err, tc.fail)
 			}
 		})

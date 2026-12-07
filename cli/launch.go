@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -252,10 +253,15 @@ func launchSelectedSession(ctx context.Context, request Selection, mode Operatin
 	}).run(ctx, request, chosen, plan, account, transaction, streams)
 }
 
+type graphicalSessionState struct {
+	registered       bool
+	runtimeDirectory bool
+}
+
 type gettySessionExecution struct {
 	environment     sessionEnvironment
 	terminal        func(Streams) (loginVT, error)
-	verifyGraphical func(context.Context, LaunchPlan, int, []string) error
+	verifyGraphical func(context.Context, LaunchPlan, int, []string) (graphicalSessionState, error)
 	lease           func(*config.AccountInfo, io.Reader) (TTYCleanup, string, error)
 	supervise       func(context.Context, Selection, SessionChoice, LaunchPlan, *config.AccountInfo, Streams, []string) error
 }
@@ -290,12 +296,29 @@ func (execution gettySessionExecution) run(ctx context.Context, request Selectio
 	execution.environment.directory = func(string, io.Writer) (string, error) { return "/", nil }
 	environment, _, err := execution.environment.getty(chosen, plan, account, transaction, streams)
 	if err != nil {
+		request.health.record(diagSession, "session-registration", diagError, "PAM session setup or its execution environment failed. Inspect the login service journal.")
+		return errors.Join(err, request.health.showStage(ctx, request, streams.Err, diagSession))
+	}
+	request.health.checkSessionAudit(account.UID)
+	if plan.Kind != session.Console {
+		state, err := execution.verifyGraphical(ctx, plan, account.UID, environment)
+		if err != nil {
+			request.health.record(diagSession, "session-registration", diagError, "The graphical session could not verify its registered identity, terminal metadata or runtime directory. Inspect the login service journal.")
+			return errors.Join(err, request.health.showStage(ctx, request, streams.Err, diagSession))
+		}
+		if state.registered {
+			request.health.record(diagSession, "session-registration", diagOK, "The process belongs to a logind session matching the authenticated account, type, seat and VT.")
+		} else {
+			request.health.record(diagSession, "session-registration", diagUnavailable, "No logind registration was verified for this context. Other session managers may supply access.")
+		}
+		if state.runtimeDirectory {
+			request.health.record(diagSession, "runtime-directory", diagOK, "The session runtime directory exists and has private permissions and the authenticated owner.")
+		}
+	}
+	if err := request.health.showStage(ctx, request, streams.Err, diagSession); err != nil {
 		return err
 	}
-	if plan.VT != "" && plan.Kind != session.Console {
-		if err := execution.verifyGraphical(ctx, plan, account.UID, environment); err != nil {
-			return err
-		}
+	if plan.VT != "" {
 		terminal, err := execution.terminal(streams)
 		if err != nil {
 			return err
@@ -311,8 +334,11 @@ func (execution gettySessionExecution) run(ctx context.Context, request Selectio
 	if restore != nil {
 		defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restore()) }()
 	}
-	if plan.VT != "" && leasedVT != plan.VT {
-		return fmt.Errorf("could not lease the planned login terminal tty%s", plan.VT)
+	if plan.VT != "" {
+		if leasedVT != plan.VT {
+			return fmt.Errorf("could not lease the planned login terminal tty%s", plan.VT)
+		}
+		request.health.record(diagSession, "terminal-access", diagOK, "The validated terminal was leased to the authenticated account.")
 	}
 	return execution.supervise(ctx, request, chosen, plan, account, streams, environment)
 }

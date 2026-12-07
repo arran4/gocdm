@@ -42,6 +42,7 @@ type Selection struct {
 	ConsoleLogin bool
 	PAMService   string
 	DebugEnv     bool
+	health       *healthReport
 }
 
 // RunSession selects and launches a session. Parsing and process exit belong to
@@ -116,6 +117,14 @@ func RunSession(request Selection, opts ...any) (result error) {
 		return err
 	}
 	cfg, err := configure(request, mode)
+	if mode == ModeGettyLogin && systemPAM && !request.DryRun {
+		request.health = systemHealth().startup(ctx, request, mode, nil, cfg, err, streams)
+		if request.ConsoleLogin || err != nil {
+			if outputErr := request.health.writeStage(streams.Err, diagStartup); outputErr != nil {
+				return outputErr
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("Error loading config: %w", err)
 	}
@@ -162,8 +171,10 @@ func RunSession(request Selection, opts ...any) (result error) {
 	}
 	plan, err := planSession(request, mode, chosen, streams)
 	if err != nil {
-		return err
+		request.health.record(diagSelection, "selected-session", diagError, "The selected command or terminal could not be planned. See the login error for details.")
+		return errors.Join(err, request.health.showStage(ctx, request, streams.Err, diagSelection))
 	}
+	request.health.record(diagSelection, "selected-session", diagOK, "The session command and terminal policy were planned in the authenticated context. Executable resolution happens under the account's credentials.")
 	if request.DryRun {
 		return describeSessionLaunch(streams.Out, plan)
 	}

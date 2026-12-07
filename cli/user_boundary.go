@@ -255,7 +255,7 @@ func chooseAuthenticatedSession(ctx context.Context, request Selection, cfg *con
 	return presentSession(ctx, request, &data.Config, &data.State, data.Sessions, account.HomeDir,
 		func(ctx context.Context, title string, names, details []string, start, index int, _ string, version string) (int, error) {
 			return dialog.ShowMenu(title, names, details, start, index, "", version,
-				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme})
+				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme}, request.health.dialogOption())
 		})
 }
 

@@ -29,7 +29,7 @@ func newAuthenticationServices() authenticationServices {
 			if request.ConsoleLogin {
 				return auth.NewConsoleConversation(streams.In, streams.Out, streams.Err, auth.ConversationContext{Context: ctx})
 			}
-			options := []any{dialog.ContextOption{Context: ctx}}
+			options := []any{dialog.ContextOption{Context: ctx}, request.health.dialogOption()}
 			if os.Geteuid() == 0 && cfg.DialogRC != "" {
 				theme, err := readTheme(cfg.DialogRC, trustedConfigFiles{})
 				if err != nil {

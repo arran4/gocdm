@@ -4,4 +4,6 @@ package cli
 
 import "context"
 
-func verifyGraphicalLogin(context.Context, LaunchPlan, int, []string) error { return nil }
+func verifyGraphicalLogin(context.Context, LaunchPlan, int, []string) (graphicalSessionState, error) {
+	return graphicalSessionState{}, nil
+}

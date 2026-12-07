@@ -98,8 +98,9 @@ func (conversation *Conversation) show(prompt *auth.Prompt, notices []auth.Notic
 		}
 		return event
 	})
-	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil)
-	if err := runDialog(app, root, ctx); err != nil {
+	diagnostics := findDiagnostics(conversation.options)
+	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil, diagnostics)
+	if err := runDialog(app, diagnostics.bind(app, root, theme), ctx); err != nil {
 		if field != nil {
 			field.SetText("")
 		}
@@ -130,11 +131,15 @@ func conversationText(prompt *auth.Prompt, notices []auth.Notice) string {
 	return strings.Join(lines, "\n")
 }
 
-func conversationLayout(app *tview.Application, theme *DialogRC, title, version string, message *tview.TextView, form *tview.Form, text string, hasPrompt bool) *tview.Flex {
+func conversationLayout(app *tview.Application, theme *DialogRC, title, version string, message *tview.TextView, form *tview.Form, text string, hasPrompt bool, diagnostics *Diagnostics) *tview.Flex {
 	panel := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(message, 1, 0, false).
 		AddItem(form, 1, 0, true)
 	panel.Box = tview.NewBox()
+	indicator := diagnostics.indicator()
+	if indicator != nil {
+		panel.AddItem(indicator, 1, 0, false)
+	}
 	panel.SetBorder(true).SetTitle(" " + tview.Escape(title) + " ")
 	center := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 0, 1, false).AddItem(panel, 1, 0, true).AddItem(nil, 0, 1, false)
@@ -153,6 +158,9 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 	panel.SetBackgroundColor(form.GetBackgroundColor())
 	message.SetBackgroundColor(form.GetBackgroundColor())
 	versionView.SetBackgroundColor(root.GetBackgroundColor())
+	if indicator != nil {
+		indicator.SetBackgroundColor(form.GetBackgroundColor())
+	}
 
 	if hasPrompt {
 		// The end of the conversation contains the question; earlier notices
@@ -177,6 +185,7 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 		}
 		panel.SetBorderPadding(0, 0, padding, padding)
 		contentWidth := panelWidth - 2 - 2*padding
+		diagnostics.resizeIndicator(indicator, contentWidth)
 		continueLabel := "Continue"
 		if contentWidth < 23 {
 			continueLabel = "OK"
@@ -193,14 +202,18 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 		if text == "" {
 			lines = 0
 		}
-		messageHeight := min(lines, 10, max(0, height-3-controls))
+		indicatorHeight := 0
+		if indicator != nil {
+			indicatorHeight = 1
+		}
+		messageHeight := min(lines, 10, max(0, height-3-controls-indicatorHeight))
 		if messageHeight < lines {
 			panel.SetTitle(" PgUp/PgDn ")
 		} else {
 			panel.SetTitle(" " + tview.Escape(title) + " ")
 		}
 		row.ResizeItem(center, panelWidth, 0)
-		center.ResizeItem(panel, messageHeight+controls+2, 0)
+		center.ResizeItem(panel, messageHeight+controls+indicatorHeight+2, 0)
 		panel.ResizeItem(message, messageHeight, 0)
 		panel.ResizeItem(form, controls, 0)
 		return false

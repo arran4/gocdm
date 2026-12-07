@@ -9,8 +9,7 @@ development branch requires real-system validation before a production deploymen
 Keep your existing tty1 login and
 another administrator session working throughout the test.
 
-Use a PAM-enabled binary. Confirm the chosen PAM service exists under `/etc/pam.d/`
-and that your distribution's policy supplies the intended account checks, session,
+Use a PAM-enabled binary. Confirm that your distribution provides the chosen PAM service and that its policy supplies the intended account checks, session,
 logind/elogind and credentials. GoCDM defaults to service `login`; use `-pam-service`
 to select an administrator-provided alternative. Do not copy a permissive policy
 or remove an existing authentication requirement to make a test pass.
@@ -22,6 +21,14 @@ cancels either adapter. In the line-oriented prompt, Ctrl-C and Ctrl-D also canc
 When PAM requires a password change, the configured password stack provides the
 prompts and applies its policy. Use the distribution's supported recovery path
 if the stack cannot complete the change.
+
+Press **F2** at a PAM prompt or in the authenticated session menu to open the
+health report. Press **Enter**, **Esc** or **F2** to return. The current response
+and focus are preserved. Startup warnings may ask for one acknowledgement
+before the first prompt. Session-specific findings can appear after authentication
+when the account and terminal can be checked. PAM notices and MOTD are displayed
+separately. In line-oriented mode, advisory findings are printed without an
+interactive acknowledgement.
 
 Install the binary with ordinary mode 0755. Start direct login from your getty
 service with its expected root credentials. Configuration and theme files read

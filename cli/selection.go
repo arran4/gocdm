@@ -111,9 +111,19 @@ func presentSession(ctx context.Context, request Selection, cfg *config.Config, 
 	index := session.PreferredIndex(sessions, state.LastSessionID, state.LastSession)
 	if len(sessions) != 1 || request.ForceMenu {
 		names, details := make([]string, len(sessions)), make([]string, len(sessions))
-		for i, session := range sessions {
-			names[i] = safeMenuText(session.Name)
-			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", names[i], safeMenuText(session.Exec), session.Type, safeMenuText(session.Path))
+		labelCount := make(map[string]int)
+		for _, candidate := range sessions {
+			labelCount[safeMenuText(candidate.Name)]++
+		}
+		for i, candidate := range sessions {
+			label := safeMenuText(candidate.Name)
+			names[i] = label
+			if labelCount[label] > 1 {
+				if kind, err := candidate.Type.XDGType(); err == nil {
+					names[i] = fmt.Sprintf("%s (%s)", label, kind)
+				}
+			}
+			details[i] = fmt.Sprintf("Name: %s\nExec: %s\nType: %s\nPath: %s", label, safeMenuText(candidate.Exec), candidate.Type, safeMenuText(candidate.Path))
 		}
 		index, err = menu(ctx, "Console Display Manager", names, details, cfg.CountFrom, index, cfg.DialogRC, Version)
 		if err != nil {

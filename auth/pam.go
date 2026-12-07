@@ -11,6 +11,9 @@ import (
 	"github.com/msteinert/pam/v2"
 )
 
+// PAMAvailable reports whether this build links to PAM.
+const PAMAvailable = true
+
 type pamAuthenticator struct {
 	Service string
 }
