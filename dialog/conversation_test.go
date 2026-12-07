@@ -374,3 +374,34 @@ func TestConversationDiagnosticsAcknowledgementAndF2(t *testing.T) {
 		t.Fatalf("second response was not independent: %v", err)
 	}
 }
+
+func TestSessionMenuDiagnosticsFromDetails(t *testing.T) {
+	t.Parallel()
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 30, height: 14}
+	steps := []struct {
+		visible string
+		key     tcell.Key
+		rune    rune
+	}{
+		{"IceWM", tcell.KeyRune, '?'},
+		{"Selected", tcell.KeyF2, 0},
+		{"Verified terminal", tcell.KeyF2, 0},
+		{"Selected", tcell.KeyEnter, 0},
+		{"IceWM", tcell.KeyEnter, 0},
+	}
+	for _, step := range steps {
+		screen.actions = append(screen.actions, func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, step.visible) < 0 {
+				t.Errorf("expected %q on the active screen: %q", step.visible, rows)
+			}
+			screen.key(t, step.key, step.rune)
+		})
+	}
+	idx, err := ShowMenu("Session", []string{"IceWM"}, []string{"Selected X11 session"}, 1, 0, "", "",
+		ScreenOption{Screen: screen},
+		DiagnosticsOption{Diagnostics: &Diagnostics{Report: "Verified terminal", Summary: "F2: Diagnostics"}},
+	)
+	if err != nil || idx != 0 {
+		t.Fatalf("menu selection after closing reports: index=%d error=%v", idx, err)
+	}
+}

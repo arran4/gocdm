@@ -116,7 +116,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		return false
 	})
 
-	var loginRoot tview.Primitive
+	menuPages := tview.NewPages().AddPage("menu", rootFlex, true, true)
 
 	var selectedIdx = -1
 	var selectionError error
@@ -140,17 +140,18 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 					SetText(tview.Escape(detailText)).
 					AddButtons([]string{"OK"}).
 					SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-						app.SetRoot(loginRoot, true)
+						menuPages.RemovePage("details")
+						app.SetFocus(list)
 					})
-				app.SetRoot(modal, false)
+				menuPages.AddPage("details", modal, true, true)
+				app.SetFocus(modal)
 				return nil
 			}
 		}
 		return event
 	})
 
-	loginRoot = diagnostics.bind(app, rootFlex, rc)
-	err = runDialog(app, loginRoot, ctx)
+	err = runDialog(app, diagnostics.bind(app, menuPages, rc), ctx)
 
 	if err != nil {
 		return -1, err
