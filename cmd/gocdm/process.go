@@ -17,6 +17,8 @@ var (
 	date   = "unknown"
 )
 
+func init() { cli.PinPAMStartupThread() }
+
 func generatedRun(args []string, stderr io.Writer) int {
 	return generatedRunWithStreams(args, nil, stderr)
 }
