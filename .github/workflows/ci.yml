@@ -314,7 +314,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -324,6 +324,9 @@ jobs:
       - name: Install libpam0g-dev and cross-compilation tools
         if: runner.os == 'Linux'
         run: |
+          # Native and foreign-architecture packages must use the same Ubuntu suite.
+          . /etc/os-release
+          test "$VERSION_CODENAME" = noble
           sudo dpkg --add-architecture arm64
           sudo sed -i "s/Types: deb/Types: deb\nArchitectures: amd64/g" /etc/apt/sources.list.d/ubuntu.sources
           sudo bash -c 'cat << "INNER" > /etc/apt/sources.list.d/ubuntu-ports.sources
@@ -342,7 +345,8 @@ jobs:
     # In practice, include all quality gates here (for example: go-test, go-vet, go-lint, format).
     needs: [route, discover, go-test, prepare-release-tag]
     if: ${{ needs.discover.outputs.has_go == 'true' && needs.discover.outputs.has_goreleaser == 'true' && needs.route.outputs.run_release == 'true' }}
-    runs-on: ubuntu-latest
+    # Keep release binaries on the Ubuntu 24.04 (Noble) glibc baseline.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -354,6 +358,9 @@ jobs:
       - name: Install libpam0g-dev and cross-compilation tools
         if: runner.os == 'Linux'
         run: |
+          # Native and foreign-architecture packages must use the same Ubuntu suite.
+          . /etc/os-release
+          test "$VERSION_CODENAME" = noble
           sudo dpkg --add-architecture arm64
           sudo sed -i "s/Types: deb/Types: deb\nArchitectures: amd64/g" /etc/apt/sources.list.d/ubuntu.sources
           sudo bash -c 'cat << "INNER" > /etc/apt/sources.list.d/ubuntu-ports.sources
