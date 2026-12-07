@@ -54,7 +54,7 @@ func (probe logindProbe) seatAvailable(ctx context.Context) bool {
 func (probe logindProbe) verifySession(ctx context.Context, plan LaunchPlan, uid int, environment map[string]string) error {
 	// The spawned query belongs to this process's scope. The self alias does
 	// not depend on the XDG_SESSION_ID received from a PAM module.
-	out, err := probe.query(ctx, "show-session", "self", "--property=Id,User,Type,Seat,VTNr,Remote")
+	out, err := probe.query(ctx, "show-session", "self", "--property=Id", "--property=User", "--property=Type", "--property=Seat", "--property=VTNr", "--property=Remote")
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
