@@ -40,14 +40,20 @@ do not source `.profile`, `.bashrc` or `.zshrc` automatically.
 Install the distribution's `startx`/xinit tools and the selected X application or
 desktop. Sessions are discovered under `/usr/share/xsessions`,
 `~/.local/share/xsessions`, `/etc/X11/Sessions`, `~/.xinitrc` and `~/.xsession`.
-Launching on another VT may require `chvt`. Legacy ConsoleKit is optional and follows
-the configuration policy described in [configuration](../configuration/).
+Direct getty launches X11 as the authenticated user on the login VT, with the
+controlling terminal retained for Xorg. For a local graphical launch with logind
+seat management, GoCDM checks the actual registered owner, session type, seat and
+VT before launch. If registration fails, inspect the login service journal
+and the PAM service used by getty. Other session managers can provide their own
+seat access. Legacy ConsoleKit is optional and follows the configuration policy
+described in [configuration](../configuration/).
 
-`startxlog` defaults to `/dev/null`. A custom log must be writable by the intended
-session user; avoid symlinks, nonregular files and paths belonging to other accounts.
-In direct getty mode the authenticated account opens the log from its session
-working directory. A new log has mode 0600. Test production deployments against
-the [release-readiness checks](../validation/).
+By default, `startx` output goes to the inherited output streams. Set
+`startxlog` to retain it in a file. The session user must be able to write that
+path. In direct getty mode the authenticated account opens it from its session
+working directory. A new log has mode 0600. After a failed launch, check the
+originating terminal or service journal and the Xorg log from that attempt.
+See [release-readiness checks](../validation/) for deployment testing.
 
 For every desktop, test launch, logout, repeated login, notices, session identity,
 runtime directory and D-Bus. Headless discovery tests alone do not verify these.

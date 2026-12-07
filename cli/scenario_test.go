@@ -77,6 +77,13 @@ func (scenario *sessionScenario) run(request Selection, exit func(int)) {
 	}
 	planner := scenario.planner
 	planner.supportTier = scenario.process.SupportTier
+	planner.loginVT = func(Streams) (loginVT, error) {
+		vt := currentVTFromContext(scenario.process)
+		if vt == "" {
+			vt = "2" // The scenario's authentication descriptor is tty2.
+		}
+		return loginVT{number: vt}, nil
+	}
 	err := RunSession(request, SessionContext{Context: context.Background()}, scenario.process, scenario.streams, scenario.configure, AuthenticationOperation(scenario.authentication.run), SelectionOperation(selector.choose), PlanningOperation(planner.plan), ExecutionOperation(executor.run))
 	if err == nil {
 		return

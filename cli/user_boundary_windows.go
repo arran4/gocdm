@@ -30,7 +30,6 @@ func readAuthenticatedSelection(context.Context, userSelectionRequest, io.Writer
 func runAuthenticatedProgram(context.Context, userLaunchRequest, Streams) (int, error) {
 	return 1, fmt.Errorf("direct login is unavailable")
 }
-func activateLoginVT(io.Reader, string) error { return fmt.Errorf("direct login is unavailable") }
 func userConfig(string, *config.Config) (*config.Config, error) {
 	return nil, fmt.Errorf("direct login is unavailable")
 }

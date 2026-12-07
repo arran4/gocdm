@@ -1,0 +1,6 @@
+Id=17
+User=1001
+VTNr=3
+Seat=seat0
+Remote=no
+Type=x11

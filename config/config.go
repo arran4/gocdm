@@ -17,7 +17,7 @@ type Config struct {
 	DialogRC           string
 	CountFrom          int
 	Display            int
-	XTTY               string // "keep" or number
+	XTTY               string // "keep" or an absolute VT number
 	LockTTY            bool
 	ConsoleKit         bool
 	ConsoleKitExplicit bool
@@ -147,12 +147,11 @@ func DefaultConfig() *Config {
 	return &Config{
 		CountFrom:  0,
 		Display:    0,
-		XTTY:       "7",
 		LockTTY:    false,
 		ConsoleKit: true,
 		CKTimeout:  30,
 		AltStartX:  false,
-		StartXLog:  "/dev/null",
+		StartXLog:  "",
 		ServerArgs: []string{"-nolisten", "tcp"},
 	}
 }

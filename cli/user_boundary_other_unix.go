@@ -21,7 +21,3 @@ func authenticatedHelperExecutable() (string, error) {
 	}
 	return path, nil
 }
-
-func activateConsoleVT(int, int) error {
-	return fmt.Errorf("direct-login VT activation is unavailable on this platform")
-}

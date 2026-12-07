@@ -220,7 +220,7 @@ func launchAsCurrentUser(request userLaunchRequest) error {
 		}
 		environment := config.EnvMapToSlice(env)
 		return x11.LaunchXSessionWithOptions(x11.LaunchOptions{
-			Bin: plan.Args, Display: plan.Display, VT: plan.VT, CurrentVT: plan.VT,
+			Bin: plan.Args, Display: plan.Display, VT: plan.VT, CurrentVT: plan.VT, KeepTTY: true,
 			ConsoleKit: ResolveUseConsoleKit(cfg, environment), CKTimeout: cfg.CKTimeout,
 			AltStartX: cfg.AltStartX, StartXLog: cfg.StartXLog, ServerArgs: plan.ServerArgs, Env: environment,
 		})
@@ -260,16 +260,7 @@ func chooseAuthenticatedSession(ctx context.Context, request Selection, cfg *con
 }
 
 func superviseAuthenticatedSession(ctx context.Context, request Selection, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, streams Streams, environment []string) error {
-	if plan.Kind == session.X11 {
-		if !validVT(plan.VT) {
-			return fmt.Errorf("invalid X11 virtual terminal %q", plan.VT)
-		}
-		if current := detectCurrentVT(); current != plan.VT {
-			if err := activateLoginVT(streams.In, plan.VT); err != nil {
-				return err
-			}
-		}
-	}
+
 	if request.DebugEnv {
 		if err := writeSessionDiagnostics(streams.Out, ModeGettyLogin, plan.Kind, account, environment); err != nil {
 			return err
@@ -278,6 +269,9 @@ func superviseAuthenticatedSession(ctx context.Context, request Selection, chose
 	code, err := runAuthenticatedProgram(ctx, userLaunchRequest{Account: *account, Choice: chosen, Plan: plan, Environment: environment}, streams)
 	if err != nil {
 		return fmt.Errorf("run authenticated session: %w", err)
+	}
+	if code != 0 && plan.Kind != session.Console {
+		return &cmd.ErrExitCode{Code: code, Err: fmt.Errorf("%s session exited with status %d", plan.Kind, code)}
 	}
 	return &cmd.ErrExitCode{Code: code}
 }
