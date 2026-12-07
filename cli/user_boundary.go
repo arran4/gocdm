@@ -178,6 +178,9 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 
 func launchAsCurrentUser(request userLaunchRequest) error {
 	account, chosen, plan := request.Account, request.Choice, request.Plan
+	if account.UID == 0 && plan.Kind != session.Console {
+		return fmt.Errorf("graphical sessions require an unprivileged authenticated account")
+	}
 	dir, err := resolveSessionDirectory(account.HomeDir, os.Chdir, os.Stderr)
 	if err != nil {
 		return err

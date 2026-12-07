@@ -241,6 +241,9 @@ func newSessionExecutor() sessionExecutor {
 func launchSelectedSession(ctx context.Context, request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
 	executor := newSessionExecutor()
 	if mode != ModeGettyLogin {
+		if os.Geteuid() == 0 && plan.Kind != session.Console && !plan.ExistingX {
+			return fmt.Errorf("graphical sessions require an unprivileged account")
+		}
 		return executor.run(ctx, request, mode, chosen, plan, account, transaction, streams)
 	}
 	if account == nil || transaction == nil || os.Geteuid() != 0 {
