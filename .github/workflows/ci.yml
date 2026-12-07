@@ -365,9 +365,11 @@ jobs:
           [[ "${VERSION_CODENAME:-}" =~ ^[a-z][a-z0-9-]*$ ]]
           echo "Installing native and ARM64 PAM packages from $VERSION_CODENAME"
           sudo dpkg --add-architecture arm64
-          # Scope the existing native deb822 sources to amd64, even if they
-          # already contain an Architectures field.
-          sudo sed -i -e '/^Architectures:/d' -e '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+          # Exclude only the foreign architecture from native sources. Do not
+          # overwrite the default architecture set: newer Ubuntu runners also
+          # use amd64v3 package indexes, which must remain available.
+          sudo sed -i -e '/^Architectures-Remove:/d' -e '/^Types:/a Architectures-Remove: arm64' /etc/apt/sources.list.d/ubuntu.sources
+          apt-config dump | grep -E '^APT::Architecture' || true
           sudo tee /etc/apt/sources.list.d/ubuntu-ports.sources >/dev/null <<EOF
           Types: deb
           URIs: http://ports.ubuntu.com/ubuntu-ports/
@@ -377,7 +379,14 @@ jobs:
           Architectures: arm64
           EOF
           sudo apt-get update
-          sudo apt-get install -y libpam0g-dev libpam0g-dev:arm64 gcc-aarch64-linux-gnu
+          if ! sudo apt-get install -y libpam0g-dev libpam0g-dev:arm64 gcc-aarch64-linux-gnu; then
+            echo "::group::APT cross-build dependency diagnostics"
+            apt-cache policy libc6 libc6:arm64 libc6-dev libc6-dev:arm64 libpam0g libpam0g:arm64 libpam0g-dev libpam0g-dev:arm64 gcc-aarch64-linux-gnu cpp-aarch64-linux-gnu gcc-15-aarch64-linux-gnu libc6-dev-arm64-cross
+            apt-mark showhold
+            dpkg --print-foreign-architectures
+            echo "::endgroup::"
+            exit 1
+          fi
       - name: Ensure tag locally
         if: ${{ needs.route.outputs.run_release == 'true' }}
         run: |
