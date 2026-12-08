@@ -2,7 +2,9 @@ package dialog
 
 import (
 	"context"
+	_ "embed"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -140,5 +142,162 @@ func TestTUIMessagesAndPrecancelledContext(t *testing.T) {
 	conversation = NewConversation("Authentication", "", "", ContextOption{Context: ctx}, ScreenFactoryOption(func() (tcell.Screen, error) { t.Fatal("cancelled conversation acquired a screen"); return nil, nil }))
 	if _, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden}); !errors.Is(err, auth.ErrConversationCancelled) {
 		t.Fatalf("pre-cancelled context: %v", err)
+	}
+}
+
+//go:embed testdata/pam-prompt.txt
+var longPAMPrompt string
+
+//go:embed testdata/pam-notice.txt
+var longPAMNotice string
+
+type conversationScreen struct {
+	tcell.SimulationScreen
+	width, height int
+	actions       []func([]string, *conversationScreen)
+}
+
+func (screen *conversationScreen) Init() error {
+	if err := screen.SimulationScreen.Init(); err != nil {
+		return err
+	}
+	screen.SetSize(screen.width, screen.height)
+	return nil
+}
+
+func (screen *conversationScreen) Show() {
+	screen.SimulationScreen.Show()
+	if len(screen.actions) == 0 {
+		return
+	}
+	action := screen.actions[0]
+	screen.actions = screen.actions[1:]
+	cells, width, height := screen.GetContents()
+	rows := make([]string, height)
+	for y := range rows {
+		var row strings.Builder
+		for _, cell := range cells[y*width : (y+1)*width] {
+			row.WriteString(string(cell.Runes))
+		}
+		rows[y] = row.String()
+	}
+	action(rows, screen)
+}
+
+func (screen *conversationScreen) key(t *testing.T, key tcell.Key, r rune) {
+	t.Helper()
+	if err := screen.PostEvent(tcell.NewEventKey(key, r, tcell.ModNone)); err != nil {
+		t.Error(err)
+	}
+}
+
+func findConversationRow(rows []string, text string) int {
+	for row, line := range rows {
+		if strings.Contains(line, text) {
+			return row
+		}
+	}
+	return -1
+}
+
+func TestConversationRenderedLayout(t *testing.T) {
+	for _, size := range []struct{ width, height int }{{20, 8}, {80, 24}, {480, 135}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			t.Parallel()
+			screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: size.width, height: size.height}
+			screen.actions = []func([]string, *conversationScreen){
+				func(rows []string, screen *conversationScreen) {
+					prompt := findConversationRow(rows, "Token [OTP]:")
+					notice := findConversationRow(rows, "Try again")
+					cancel := findConversationRow(rows, "Cancel")
+					x, y, focused := screen.GetCursor()
+					button := "Continue"
+					if size.width < 25 {
+						button = "OK"
+					}
+					if prompt < 0 || notice != prompt-1 || !focused || y != prompt+1 ||
+						cancel <= y || cancel > y+2 || findConversationRow(rows, button) != cancel {
+						t.Errorf("prompt=%d notice=%d cursor=(%d,%d,%t) buttons=%d", prompt, notice, x, y, focused, cancel)
+					}
+					if delta := prompt - size.height/2; delta < -3 || delta > 1 || x < (size.width-50)/2 || x > size.width/2 {
+						t.Errorf("prompt and field are not centered: prompt=%d cursor=(%d,%d)", prompt, x, y)
+					}
+					screen.key(t, tcell.KeyRune, '!')
+				},
+				func(rows []string, screen *conversationScreen) {
+					_, field, _ := screen.GetCursor()
+					if strings.Contains(rows[field], "!") || !strings.Contains(rows[field], "*") {
+						t.Error("hidden response was not masked")
+					}
+					screen.key(t, tcell.KeyEnter, 0)
+				},
+			}
+			conversation := NewConversation("Login", "", "dev", ScreenOption{Screen: screen})
+			response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden, Text: "Token [OTP]:",
+				Notices: []auth.Notice{{Style: auth.NoticeError, Text: "Try again"}}})
+			if err != nil || response != "!" {
+				t.Fatalf("focused input did not receive the response: %v", err)
+			}
+		})
+	}
+}
+
+func TestConversationWrapsAndPreservesResponseOnResize(t *testing.T) {
+	t.Parallel()
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 24}
+	screen.actions = []func([]string, *conversationScreen){
+		func(rows []string, screen *conversationScreen) {
+			first := findConversationRow(rows, "Qualifying students")
+			second := findConversationRow(rows, "Campus défi")
+			last := findConversationRow(rows, "Verification code:")
+			if first < 0 || second <= first+1 || last != second+1 {
+				t.Errorf("multiline Unicode prompt did not wrap: first=%d second=%d last=%d", first, second, last)
+			}
+			screen.key(t, tcell.KeyRune, 'Ω')
+		},
+		func(_ []string, screen *conversationScreen) {
+			screen.SetSize(24, 10)
+			if err := screen.PostEvent(tcell.NewEventResize(24, 10)); err != nil {
+				t.Error(err)
+			}
+		},
+		func(rows []string, screen *conversationScreen) {
+			last := findConversationRow(rows, "Verification code:")
+			_, field, focused := screen.GetCursor()
+			if last < 0 || !focused || field != last+1 || !strings.Contains(rows[field], "Ω") || findConversationRow(rows, "Cancel") <= field {
+				t.Errorf("resized prompt lost focus, text or controls: prompt=%d field=%d focused=%t", last, field, focused)
+			}
+			screen.key(t, tcell.KeyEnter, 0)
+		},
+	}
+	conversation := NewConversation("Login", "", "", ScreenOption{Screen: screen})
+	response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptVisible, Text: strings.TrimSpace(longPAMPrompt)})
+	if err != nil || response != "Ω" {
+		t.Fatalf("resize interrupted response: %v", err)
+	}
+}
+
+func TestConversationNoticeAcknowledgementCanScroll(t *testing.T) {
+	t.Parallel()
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 24}
+	screen.actions = []func([]string, *conversationScreen){
+		func(rows []string, screen *conversationScreen) {
+			if title, button := findConversationRow(rows, "PgUp/PgDn"), findConversationRow(rows, "Continue"); title < 0 || button-title > 13 || findConversationRow(rows, "First notice") < 0 {
+				t.Errorf("notice is not compact and scrollable: title=%d button=%d", title, button)
+			}
+			screen.key(t, tcell.KeyPgDn, 0)
+		},
+		func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, "Last notice") < 0 {
+				t.Error("Page Down did not reveal the end of the notice")
+			}
+			screen.key(t, tcell.KeyTab, 0)
+		},
+		func(_ []string, screen *conversationScreen) { screen.key(t, tcell.KeyEnter, 0) },
+	}
+	conversation := NewConversation("Login", "", "", ScreenOption{Screen: screen})
+	err := conversation.Messages([]auth.Notice{{Style: auth.NoticeInfo, Text: longPAMNotice}})
+	if !errors.Is(err, auth.ErrConversationCancelled) {
+		t.Fatalf("Cancel did not dismiss acknowledgement: %v", err)
 	}
 }
