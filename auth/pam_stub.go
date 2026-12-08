@@ -4,6 +4,9 @@ package auth
 
 import "fmt"
 
+// PAMAvailable reports whether this build links to PAM.
+const PAMAvailable = false
+
 type stubAuthenticator struct{}
 
 func NewPAMAuthenticator(service string) Authenticator {

@@ -301,3 +301,107 @@ func TestConversationNoticeAcknowledgementCanScroll(t *testing.T) {
 		t.Fatalf("Cancel did not dismiss acknowledgement: %v", err)
 	}
 }
+
+func TestConversationDiagnosticsAcknowledgementAndF2(t *testing.T) {
+	t.Parallel()
+	diagnostics := &Diagnostics{
+		Summary:      "[!] 1 warning · F2: Diagnostics",
+		Report:       "Verified terminal and advisory finding",
+		ShortSummary: "[!] 1 · F2",
+		Acknowledge:  true,
+	}
+	first := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 24}
+	second := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 22, height: 12}
+	first.actions = []func([]string, *conversationScreen){
+		func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, "advisory finding") < 0 || findConversationRow(rows, "First challenge:") >= 0 {
+				t.Error("the initial warning did not get its own acknowledgement")
+			}
+			screen.key(t, tcell.KeyEnter, 0)
+		},
+		func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, "First challenge:") < 0 || findConversationRow(rows, "[!] 1 warning") < 0 {
+				t.Error("the initial prompt or persistent indicator was missing")
+			}
+			screen.key(t, tcell.KeyRune, '!')
+		},
+		func(_ []string, screen *conversationScreen) { screen.key(t, tcell.KeyRune, '?') },
+		func(rows []string, screen *conversationScreen) {
+			_, line, focused := screen.GetCursor()
+			if !focused || !strings.Contains(rows[line], "**") || strings.ContainsAny(rows[line], "!?") {
+				t.Error("printable punctuation did not enter the masked field")
+			}
+			screen.key(t, tcell.KeyF2, 0)
+		},
+		func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, "advisory finding") < 0 || findConversationRow(rows, "**") >= 0 {
+				t.Error("diagnostics failed to cover the active response")
+			}
+			screen.key(t, tcell.KeyEscape, 0)
+		},
+		func(rows []string, screen *conversationScreen) {
+			_, line, focused := screen.GetCursor()
+			if !focused || findConversationRow(rows, "First challenge:") != line-1 || !strings.Contains(rows[line], "**") {
+				t.Error("returning from diagnostics lost focus, masking or entered text")
+			}
+			screen.key(t, tcell.KeyEnter, 0)
+		},
+	}
+	second.actions = []func([]string, *conversationScreen){
+		func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, "Second challenge:") < 0 || findConversationRow(rows, "advisory finding") >= 0 ||
+				findConversationRow(rows, "[!] 1 · F2") < 0 {
+				t.Error("a subsequent PAM prompt requested the same acknowledgement")
+			}
+			screen.key(t, tcell.KeyRune, 'x')
+		},
+		func(_ []string, screen *conversationScreen) { screen.key(t, tcell.KeyEnter, 0) },
+	}
+	screens := []tcell.Screen{first, second}
+	factory := ScreenFactoryOption(func() (tcell.Screen, error) {
+		if len(screens) == 0 {
+			return nil, errors.New("extra conversation screen")
+		}
+		screen := screens[0]
+		screens = screens[1:]
+		return screen, nil
+	})
+	conversation := NewConversation("Login", "", "", factory, DiagnosticsOption{Diagnostics: diagnostics})
+	if response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden, Text: "First challenge:"}); err != nil || response != "!?" {
+		t.Fatalf("first response was not preserved: %v", err)
+	}
+	if response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden, Text: "Second challenge:"}); err != nil || response != "x" {
+		t.Fatalf("second response was not independent: %v", err)
+	}
+}
+
+func TestSessionMenuDiagnosticsFromDetails(t *testing.T) {
+	t.Parallel()
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 30, height: 14}
+	steps := []struct {
+		visible string
+		key     tcell.Key
+		rune    rune
+	}{
+		{"IceWM", tcell.KeyRune, '?'},
+		{"Selected", tcell.KeyF2, 0},
+		{"Verified terminal", tcell.KeyF2, 0},
+		{"Selected", tcell.KeyEnter, 0},
+		{"IceWM", tcell.KeyEnter, 0},
+	}
+	for _, step := range steps {
+		screen.actions = append(screen.actions, func(rows []string, screen *conversationScreen) {
+			if findConversationRow(rows, step.visible) < 0 {
+				t.Errorf("expected %q on the active screen: %q", step.visible, rows)
+			}
+			screen.key(t, step.key, step.rune)
+		})
+	}
+	idx, err := ShowMenu("Session", []string{"IceWM"}, []string{"Selected X11 session"}, 1, 0, "", "",
+		ScreenOption{Screen: screen},
+		DiagnosticsOption{Diagnostics: &Diagnostics{Report: "Verified terminal", Summary: "F2: Diagnostics"}},
+	)
+	if err != nil || idx != 0 {
+		t.Fatalf("menu selection after closing reports: index=%d error=%v", idx, err)
+	}
+}

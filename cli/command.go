@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -47,6 +48,30 @@ func Select(action SessionAction, configPath, rcfile, mode string, login, tuiLog
 		return action(request)
 	}
 	return RunSession(request)
+}
+
+// Doctor is a subcommand `gocdm doctor` -- Assess login configuration and the current execution context.
+// CLI-Parser: go-flag
+//
+// Flags:
+//
+//	configPath: --config Path to configuration file.
+//	mode: --mode (default: "auto") Intended operating mode: auto, login, or user.
+//	pamService: --pam-service (default: "login") PAM service to inspect for direct login.
+//	asJSON: --json Emit structured JSON on standard output.
+func Doctor(configPath, mode, pamService string, asJSON bool) error {
+	selection, err := ParseModeFlag(mode)
+	if err != nil {
+		return &cmd.ErrExitCode{Code: 2, Err: err}
+	}
+	failed, err := runDoctor(context.Background(), Selection{Mode: selection, ConfigPath: configPath, PAMService: pamService}, asJSON, Streams{}, systemHealth(), doctorConfiguration)
+	if err != nil {
+		return fmt.Errorf("write health report: %w", err)
+	}
+	if failed {
+		return &cmd.ErrExitCode{Code: 1}
+	}
+	return nil
 }
 
 // InternalSaveState dispatches the restricted self-exec helper before the CLI.

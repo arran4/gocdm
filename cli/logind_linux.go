@@ -51,40 +51,52 @@ func (probe logindProbe) seatAvailable(ctx context.Context) bool {
 	return err == nil && strings.TrimSpace(seat) == "seat0"
 }
 
-func (probe logindProbe) verifySession(ctx context.Context, plan LaunchPlan, uid int, environment map[string]string) error {
+func (probe logindProbe) verifySession(ctx context.Context, plan LaunchPlan, uid int, environment map[string]string) (bool, error) {
 	// The spawned query belongs to this process's scope. The self alias does
 	// not depend on the XDG_SESSION_ID received from a PAM module.
 	out, err := probe.query(ctx, "show-session", "self", "--property=Id", "--property=User", "--property=Type", "--property=Seat", "--property=VTNr", "--property=Remote")
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 		if probe.seatAvailable(ctx) {
-			return fmt.Errorf("PAM session did not establish verifiable logind registration for tty%s; inspect the login service journal", plan.VT)
+			return false, fmt.Errorf("PAM session did not establish verifiable logind registration for tty%s; inspect the login service journal", plan.VT)
 		}
-		return nil // Another session/seat manager may be in use.
+		return false, nil // Another session/seat manager may be in use.
 	}
 	values := config.EnvSliceToMap(strings.Split(out, "\n"))
 	kind, err := plan.Kind.XDGType()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if values["Id"] == "" || values["User"] != strconv.Itoa(uid) || values["VTNr"] != plan.VT ||
 		values["Seat"] != "seat0" || values["Type"] != kind || values["Remote"] != "no" {
-		return fmt.Errorf("logind session does not match the authenticated owner, %s session type, and seat0 tty%s", kind, plan.VT)
+		return false, fmt.Errorf("logind session does not match the authenticated owner, %s session type, and seat0 tty%s", kind, plan.VT)
 	}
 	if id := environment["XDG_SESSION_ID"]; id != "" && id != values["Id"] {
-		return fmt.Errorf("PAM session identifier disagrees with logind registration for tty%s", plan.VT)
+		return false, fmt.Errorf("PAM session identifier disagrees with logind registration for tty%s", plan.VT)
 	}
-	return nil
+	return true, nil
 }
 
-func verifyGraphicalLogin(ctx context.Context, plan LaunchPlan, uid int, environment []string) error {
+func verifyGraphicalLogin(ctx context.Context, plan LaunchPlan, uid int, environment []string) (graphicalSessionState, error) {
 	env := config.EnvSliceToMap(environment)
-	if err := systemLogind().verifySession(ctx, plan, uid, env); err != nil {
-		return err
+	var state graphicalSessionState
+	if plan.VT != "" {
+		if vt, seat := env["XDG_VTNR"], env["XDG_SEAT"]; (vt != "" && vt != plan.VT) || (seat != "" && seat != "seat0") {
+			return state, fmt.Errorf("PAM environment disagrees with the planned tty%s and seat0", plan.VT)
+		}
+		registered, err := systemLogind().verifySession(ctx, plan, uid, env)
+		if err != nil {
+			return state, err
+		}
+		state.registered = registered
 	}
-	return verifyRuntimeDirectory(plan.Kind, uid, env["XDG_RUNTIME_DIR"])
+	if err := verifyRuntimeDirectory(plan.Kind, uid, env["XDG_RUNTIME_DIR"]); err != nil {
+		return state, err
+	}
+	state.runtimeDirectory = env["XDG_RUNTIME_DIR"] != ""
+	return state, nil
 }
 
 func verifyRuntimeDirectory(kind session.Kind, uid int, path string) error {

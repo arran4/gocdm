@@ -4,16 +4,29 @@ weight: 90
 ---
 # Validate a login deployment
 
-Run real-system checks only on an isolated test machine with a spare VT and test
-account. Do not let a script alter your real PAM, getty or shell configuration.
+For an installed-release check, use a spare VT and test account. Keep the
+working desktop and an administrator recovery terminal available. Record the
+installed GoCDM version, distribution, PAM service and getty VT.
 
-1. Verify ordinary user selection works without a PAM prompt, including post-login autostart.
-2. In direct getty mode, authenticate using the intended PAM service and confirm account policy, notices and any challenge prompts are honored.
-3. Select a console shell. Check `id`, `pwd`, `$HOME`, `$USER` and `$SHELL`; check the expected login startup behavior.
-4. Select X11 and Wayland separately. Confirm VT, desktop identity, runtime directory, D-Bus and log ownership. On logind systems use `loginctl session-status`.
-5. Log out, inspect session cleanup, then repeat login. Interrupt or cancel where appropriate and verify resources do not remain open.
-6. Check remembered selection, duplicate session labels, unavailable desktops and permission failures. Confirm denied operations do not change protected files.
-7. Restore the original getty/profile setup and confirm recovery works.
+1. Run `gocdm doctor` from the current desktop and `gocdm doctor --mode=login` for
+   the intended getty configuration. Save text or JSON if a finding needs review.
+2. On the spare VT, check the centered prompt, focused field, password masking
+   and warning acknowledgement. Press **F2** and return while entering a response.
+3. Sign in successfully, then try one incorrect password and retry with the
+   correct password. Confirm PAM notices and MOTD remain readable.
+4. Select a console shell. Check the account, working directory, `$HOME`,
+   `$SHELL`, and expected login startup files.
+5. Select an installed X11 session. On logind systems, check
+   `loginctl session-status` for the actual owner, seat, type and VT. Confirm
+   the existing desktop remains accessible and the X11 session can log out.
+6. Test an installed Wayland session if a second compositor is supported on
+   the machine. Check the same session metadata and runtime directory, then
+   log out.
+7. Log in again after logout. If a session fails during the test, check for a
+   visible error and a usable recovery VT. Collect the originating getty journal
+   and the Xorg log from that attempt if applicable.
+8. Restore any spare-VT service override created for the test. Verify the original
+   login remains available.
 
 For the existing dry-run X11 VT probe, read and manually run
 [`scripts/manual/locktty_xtty_keep_test.sh`](https://github.com/arran4/gocdm/blob/master/scripts/manual/locktty_xtty_keep_test.sh).
@@ -26,6 +39,5 @@ These exercises use temporary services or pseudoterminals. They leave host PAM a
 getty settings alone.
 
 Record actual system, init/PAM stack, binary commit, outcomes and sanitized logs in
-the relevant GitHub PR or issue. There is no claimed real-VT validation result on
-this page. A normal release requires functional and secure login evidence beyond
-successful compilation and headless tests.
+the relevant GitHub PR or issue. The installed-system checks cover hardware,
+local PAM policy and desktop combinations that automated tests cannot verify.

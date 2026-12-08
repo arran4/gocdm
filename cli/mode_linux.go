@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
-func readSystemLoginUID() (uint32, bool) {
-	data, err := os.ReadFile("/proc/self/loginuid")
+func readSystemLoginUID() (uint32, bool) { return readAuditNumber("/proc/self/loginuid") }
+
+func readAuditNumber(path string) (uint32, bool) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0, false
 	}

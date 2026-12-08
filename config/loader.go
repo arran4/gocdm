@@ -133,8 +133,13 @@ func (loader *Loader) readPath(path string, optional bool) (cfg *Config, result 
 // ReadConfig parses and validates an already acquired configuration stream.
 func ReadConfig(reader io.Reader) (*Config, error) {
 	cfg := DefaultConfig()
-	if err := parseConfigReader(reader, cfg); err != nil {
+	const maxConfigSize = 1 << 20
+	limited := &io.LimitedReader{R: reader, N: maxConfigSize + 1}
+	if err := parseConfigReader(limited, cfg); err != nil {
 		return nil, err
+	}
+	if limited.N == 0 {
+		return nil, fmt.Errorf("configuration exceeds %d bytes", maxConfigSize)
 	}
 	if err := validateSessionLists(cfg); err != nil {
 		return nil, err

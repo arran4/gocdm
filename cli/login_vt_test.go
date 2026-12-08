@@ -90,12 +90,12 @@ func TestGettyGraphicalExecutionOrder(t *testing.T) {
 					events = append(events, "verify_tty")
 					return loginVT{"3"}, nil
 				},
-				verifyGraphical: func(_ context.Context, actual LaunchPlan, uid int, _ []string) error {
+				verifyGraphical: func(_ context.Context, actual LaunchPlan, uid int, _ []string) (graphicalSessionState, error) {
 					if actual.VT != "3" || actual.Display != 2 || uid != account.UID {
 						t.Fatalf("registration checked against incorrect identity: %+v UID %d", actual, uid)
 					}
 					events = append(events, "verify_registration")
-					return tc.verify
+					return graphicalSessionState{}, tc.verify
 				},
 				lease: func(*config.AccountInfo, io.Reader) (TTYCleanup, string, error) {
 					events = append(events, "lease")
