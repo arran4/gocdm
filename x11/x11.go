@@ -117,8 +117,10 @@ func (system *System) FindFreeDisplay() (int, error) {
 
 // GetVT returns the VT number to use.
 // xtty is the configured XTTY setting (e.g. "7" or "keep").
-// display is the X display number.
-func (system *System) GetVT(xtty string, display int) (string, error) {
+func (system *System) GetVT(xtty string, _ int) (string, error) {
+	if xtty == "" {
+		xtty = "7"
+	}
 	if xtty == "keep" {
 		// Use current TTY
 		cmd := system.commands.Command("tty")
@@ -135,10 +137,10 @@ func (system *System) GetVT(xtty string, display int) (string, error) {
 	}
 
 	val, err := strconv.Atoi(xtty)
-	if err != nil {
-		return "", fmt.Errorf("invalid xtty value: %v", err)
+	if err != nil || val < 1 || val > 63 {
+		return "", fmt.Errorf("xtty must be keep or a VT number from 1 to 63")
 	}
-	return strconv.Itoa(val + display), nil
+	return strconv.Itoa(val), nil
 }
 
 // LaunchOptions configures X session launching and optional child credential drop/workdir.
@@ -148,6 +150,7 @@ type LaunchOptions struct {
 	Display    int
 	VT         string
 	CurrentVT  string
+	KeepTTY    bool // Already supervised in the foreground on the login VT.
 	ConsoleKit bool
 	CKTimeout  int
 	AltStartX  bool
@@ -232,6 +235,9 @@ func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-c
 	if consoleKit && ckTimeout != 30 {
 		return fmt.Errorf("ckTimeout is deprecated and not supported; set cktimeout=30")
 	}
+	if opts.KeepTTY && (opts.CurrentVT == "" || opts.CurrentVT != vt) {
+		return fmt.Errorf("startx requires its planned controlling VT")
+	}
 	needVTSwitch := opts.CurrentVT == "" || opts.CurrentVT != vt
 	if needVTSwitch {
 		if err := system.ensureTool("chvt"); err != nil {
@@ -266,7 +272,11 @@ func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-c
 	cmdArgs = append(cmdArgs, xArgs...)
 
 	cmd := system.commands.Command("startx", cmdArgs...)
-	cmd.SysProcAttr = newSysProcAttrWithCred(opts.UID, opts.GID, opts.Groups)
+	if opts.KeepTTY {
+		cmd.Stdin = os.Stdin
+	} else {
+		cmd.SysProcAttr = newSysProcAttrWithCred(opts.UID, opts.GID, opts.Groups)
+	}
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
@@ -280,17 +290,27 @@ func (system *System) launchXSessionWithSignals(opts LaunchOptions, testSigs <-c
 		}
 	}
 
-	outfile, err := openStartXLog(startXLog)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := outfile.Close(); err != nil {
-			result = errors.Join(result, fmt.Errorf("close X11 log: %w", err))
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if startXLog != "" {
+		outfile, err := openStartXLog(startXLog)
+		if err != nil {
+			return err
 		}
-	}()
-	cmd.Stdout = outfile
-	cmd.Stderr = outfile
+		defer func() {
+			if err := outfile.Close(); err != nil {
+				result = errors.Join(result, fmt.Errorf("close X11 log: %w", err))
+			}
+		}()
+		cmd.Stdout, cmd.Stderr = outfile, outfile
+	}
+	if opts.KeepTTY {
+		// The parent GoCDM already supervises this foreground group. A
+		// separate session would detach startx from the controlling VT.
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("startx on display :%d, VT%s: %w", display, vt, err)
+		}
+		return nil
+	}
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start session: %w", err)

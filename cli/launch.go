@@ -44,13 +44,14 @@ type launchPlanner struct {
 	lookPath            func(string) (string, error)
 	shellsFile          string
 	displays            xDisplayPlanner
+	loginVT             func(Streams) (loginVT, error)
 	supportsX           bool
 	deferUserResolution bool
 	goos, supportTier   string
 }
 
 func newLaunchPlanner() launchPlanner {
-	return launchPlanner{lookPath: exec.LookPath, shellsFile: session.ShellsFile, displays: systemXDisplays{}, supportsX: supportsXSessions(), goos: runtime.GOOS, supportTier: platformSupportTier()}
+	return launchPlanner{lookPath: exec.LookPath, shellsFile: session.ShellsFile, displays: systemXDisplays{}, loginVT: readLoginVT, supportsX: supportsXSessions(), goos: runtime.GOOS, supportTier: platformSupportTier()}
 }
 
 func planSessionLaunch(request Selection, mode OperatingMode, chosen SessionChoice, streams Streams) (LaunchPlan, error) {
@@ -67,6 +68,13 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 	}
 	switch plan.Kind {
 	case session.Console:
+		if mode == ModeGettyLogin && planner.loginVT != nil {
+			login, err := planner.loginVT(streams)
+			if err != nil && !request.DryRun {
+				return plan, err
+			}
+			plan.VT = login.number
+		}
 		parts, err := config.SplitCommand(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid command: %w", err)
@@ -87,6 +95,13 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 		}
 		plan.Binary, plan.Args, plan.ShellEnv = console.Binary, console.Args, console.ShellEnv
 	case session.Wayland:
+		if mode == ModeGettyLogin {
+			login, err := planner.loginVT(streams)
+			if err != nil {
+				return plan, err
+			}
+			plan.VT = login.number
+		}
 		parts, err := ParseGraphicalExec(selected.Exec)
 		if err != nil {
 			return plan, fmt.Errorf("Invalid Wayland session command: %w", err)
@@ -121,14 +136,20 @@ func (planner launchPlanner) plan(request Selection, mode OperatingMode, chosen 
 				plan.Display = 0
 			}
 		}
-		if planner.deferUserResolution && cfg.XTTY == "keep" {
-			plan.VT = detectCurrentVT()
-			if plan.VT == "" {
-				err = fmt.Errorf("cannot identify the current virtual terminal")
+		if mode == ModeGettyLogin {
+			var login loginVT
+			login, err = planner.loginVT(streams)
+			if err == nil {
+				plan.VT = login.number
+				plan.ServerArgs, err = planX11LoginVT(cfg.XTTY, login, cfg.ServerArgs)
+			}
+			if err != nil {
+				return plan, fmt.Errorf("plan direct X11 terminal: %w", err)
 			}
 		} else {
 			plan.VT, err = planner.displays.GetVT(cfg.XTTY, plan.Display)
 		}
+
 		if err != nil {
 			if !request.DryRun {
 				return plan, fmt.Errorf("Failed to get VT: %w", err)
@@ -220,30 +241,83 @@ func newSessionExecutor() sessionExecutor {
 func launchSelectedSession(ctx context.Context, request Selection, mode OperatingMode, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
 	executor := newSessionExecutor()
 	if mode != ModeGettyLogin {
+		if os.Geteuid() == 0 && plan.Kind != session.Console && !plan.ExistingX {
+			return fmt.Errorf("graphical sessions require an unprivileged account")
+		}
 		return executor.run(ctx, request, mode, chosen, plan, account, transaction, streams)
 	}
 	if account == nil || transaction == nil || os.Geteuid() != 0 {
 		return fmt.Errorf("direct login launch requires an authenticated privileged supervisor")
 	}
+	return (gettySessionExecution{
+		environment: executor.environment, terminal: readLoginVT, verifyGraphical: verifyGraphicalLogin,
+		lease: prepareTTYForInput, supervise: superviseAuthenticatedSession,
+	}).run(ctx, request, chosen, plan, account, transaction, streams)
+}
+
+type gettySessionExecution struct {
+	environment     sessionEnvironment
+	terminal        func(Streams) (loginVT, error)
+	verifyGraphical func(context.Context, LaunchPlan, int, []string) error
+	lease           func(*config.AccountInfo, io.Reader) (TTYCleanup, string, error)
+	supervise       func(context.Context, Selection, SessionChoice, LaunchPlan, *config.AccountInfo, Streams, []string) error
+}
+
+func (execution gettySessionExecution) run(ctx context.Context, request Selection, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) (result error) {
 	if plan.ExistingX {
 		return fmt.Errorf("direct login cannot hand off to an existing X11 session without verified ownership")
 	}
+	if plan.Kind != session.Console && account.UID == 0 {
+		return fmt.Errorf("direct graphical sessions require an unprivileged authenticated account")
+	}
+	if plan.VT != "" {
+		terminal, err := execution.terminal(streams)
+		if err != nil {
+			return err
+		}
+		if terminal.number != plan.VT {
+			return fmt.Errorf("login terminal changed before establishing the PAM session")
+		}
+		sessionTTY, ok := transaction.(interface{ SetTTY(string) error })
+		if !ok {
+			return fmt.Errorf("PAM transaction cannot bind the planned terminal")
+		}
+		if err := sessionTTY.SetTTY(terminal.tty()); err != nil {
+			return fmt.Errorf("bind PAM session to %s: %w", terminal.tty(), err)
+		}
+	}
 	// PAM supplies its own policy environment. Cwd and session program
 	// resolution are deferred until the child runs under account credentials.
-	executor.environment.pamEnvFile = ""
-	executor.environment.directory = func(string, io.Writer) (string, error) { return "/", nil }
-	environment, _, err := executor.environment.getty(chosen, plan, account, transaction, streams)
+	execution.environment.pamEnvFile = ""
+	execution.environment.currentVT = func() string { return plan.VT }
+	execution.environment.directory = func(string, io.Writer) (string, error) { return "/", nil }
+	environment, _, err := execution.environment.getty(chosen, plan, account, transaction, streams)
 	if err != nil {
 		return err
 	}
-	restore, _, err := prepareTTYForInput(account, streams.In)
+	if plan.VT != "" && plan.Kind != session.Console {
+		if err := execution.verifyGraphical(ctx, plan, account.UID, environment); err != nil {
+			return err
+		}
+		terminal, err := execution.terminal(streams)
+		if err != nil {
+			return err
+		}
+		if terminal.number != plan.VT {
+			return fmt.Errorf("login terminal changed before launch")
+		}
+	}
+	restore, leasedVT, err := execution.lease(account, streams.In)
 	if err != nil {
 		return err
 	}
 	if restore != nil {
 		defer func() { result = joinSessionCleanup(result, "restore TTY ownership", restore()) }()
 	}
-	return superviseAuthenticatedSession(ctx, request, chosen, plan, account, streams, environment)
+	if plan.VT != "" && leasedVT != plan.VT {
+		return fmt.Errorf("could not lease the planned login terminal tty%s", plan.VT)
+	}
+	return execution.supervise(ctx, request, chosen, plan, account, streams, environment)
 }
 
 func (source sessionEnvironment) getty(chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, transaction auth.LoginSession, streams Streams) ([]string, string, error) {
@@ -350,12 +424,13 @@ func (executor sessionExecutor) run(ctx context.Context, request Selection, mode
 		consoleKit := resolveUseConsoleKit(cfg, environment, executor.programs.lookPath)
 		options := x11.LaunchOptions{Context: ctx,
 			Bin: plan.Args, Display: plan.Display, VT: plan.VT, ConsoleKit: consoleKit, CKTimeout: cfg.CKTimeout,
-			AltStartX: cfg.AltStartX, StartXLog: cfg.StartXLog, ServerArgs: cfg.ServerArgs, Env: environment, Dir: directory,
+			AltStartX: cfg.AltStartX, StartXLog: cfg.StartXLog, ServerArgs: plan.ServerArgs, Env: environment, Dir: directory,
 		}
 		if mode == ModeGettyLogin {
 			uid, gid := account.UID, account.GID
 			options.UID, options.GID, options.Groups = &uid, &gid, account.Groups
-			options.CurrentVT = executor.environment.currentVT()
+			options.CurrentVT = plan.VT
+			options.KeepTTY = true
 		}
 		result = executor.programs.launchX(options)
 		if result != nil {

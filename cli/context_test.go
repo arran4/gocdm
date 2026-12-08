@@ -276,6 +276,8 @@ func TestGettyLoginPrivilegeAndStateOrdering(t *testing.T) {
 		"auth",
 		"set_env:XDG_SESSION_TYPE",
 		"set_env:XDG_SESSION_CLASS",
+		"set_env:XDG_VTNR",
+		"set_env:XDG_SEAT",
 		"open_session",
 		"drain_notices",
 		"prepare_tty",

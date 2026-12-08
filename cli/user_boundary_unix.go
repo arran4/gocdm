@@ -13,12 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
-	"golang.org/x/term"
 
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
@@ -177,18 +175,6 @@ func runAuthenticatedProgram(ctx context.Context, request userLaunchRequest, str
 		Dir: "/", Account: &request.Account, Stdin: streams.In, Stdout: streams.Out, Stderr: streams.Err,
 		extraFiles: []*os.File{payload},
 	})
-}
-
-func activateLoginVT(input io.Reader, vt string) error {
-	file, ok := input.(interface{ Fd() uintptr })
-	if !ok || !term.IsTerminal(int(file.Fd())) || !validVT(vt) {
-		return errors.New("cannot switch VT without a valid terminal descriptor and VT number")
-	}
-	value, err := strconv.Atoi(vt)
-	if err != nil {
-		return err
-	}
-	return activateConsoleVT(int(file.Fd()), value)
 }
 
 func userConfig(home string, fallback *config.Config) (*config.Config, error) {

@@ -94,6 +94,20 @@ func (s *managedLoginSession) Username() string {
 	return s.username
 }
 
+// SetTTY binds the session phase to the validated terminal. It must run
+// before credentials and session establishment.
+func (s *managedLoginSession) SetTTY(tty string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.credentialsAttempted {
+		return fmt.Errorf("cannot set PAM terminal after session establishment begins")
+	}
+	if tty == "" || strings.ContainsRune(tty, '\x00') {
+		return fmt.Errorf("invalid PAM terminal")
+	}
+	return s.handle.SetItemTTY(tty)
+}
+
 func (s *managedLoginSession) SetEnv(key, value string) error {
 	if key == "" || strings.ContainsAny(key, "=\x00") {
 		return fmt.Errorf("invalid PAM environment key %q", key)

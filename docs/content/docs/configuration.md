@@ -53,12 +53,15 @@ numbering. Example X11 settings:
 ```sh
 xtty=keep
 locktty=no
-startxlog="/dev/null"
 serverargs=("-nolisten" "tcp")
 ```
 
-`xtty=keep` uses the current VT. A number chooses a base VT. In direct getty
-mode, the administrator configuration controls `xtty`, `display` and `locktty`.
+Direct getty login uses its own controlling virtual terminal by default.
+`xtty=keep` selects the same behavior explicitly. A numeric value is an absolute
+VT number, independent of the X display number. Direct getty mode accepts a
+number matching its login terminal and rejects a different one because separate
+VT handoff is currently unavailable. The administrator configuration controls
+`xtty`, `display` and `locktty` in direct getty mode.
 An existing display requested by `locktty=yes` cannot be reused through direct
 login because GoCDM cannot verify who owns it. In ordinary user mode, the existing
 X handoff remains available with the permissions of the current session. `consolekit=no` disables the legacy ConsoleKit

@@ -122,8 +122,8 @@ func TestGetVT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVT number failed: %v", err)
 	}
-	if vt != "8" {
-		t.Errorf("Expected VT 8, got %s", vt)
+	if vt != "7" {
+		t.Errorf("Expected VT 7, got %s", vt)
 	}
 
 	_, err = system.GetVT("invalid", 1)

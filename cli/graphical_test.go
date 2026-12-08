@@ -445,7 +445,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
 	cfgPath := filepath.Join(tmpDir, "cdmrc")
-	if err := os.WriteFile(cfgPath, []byte("xtty=7\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	scenario.process.Readlink = func(p string) (string, error) {
@@ -502,7 +502,7 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		if sess.pamPutEnv["XDG_SESSION_TYPE"] != "x11" ||
 			sess.pamPutEnv["XDG_SESSION_DESKTOP"] != "plasmax11" ||
 			sess.pamPutEnv["XDG_CURRENT_DESKTOP"] != "XFCE:GTK" ||
-			sess.pamPutEnv["XDG_VTNR"] != "7" {
+			sess.pamPutEnv["XDG_VTNR"] != "2" {
 			t.Fatalf("unexpected PAM X11 metadata: %+v", sess.pamPutEnv)
 		}
 
@@ -519,7 +519,8 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 			":0",
 			"-nolisten",
 			"tcp",
-			"vt7",
+			"-keeptty",
+			"vt2",
 		}
 		if !reflect.DeepEqual(startxRep.Args, wantArgs) {
 			t.Fatalf("startx argv=%#v, want %#v (quoted arg lost or ck-launch-session unexpectedly added)", startxRep.Args, wantArgs)
@@ -534,9 +535,8 @@ func TestGettyAndUserX11GraphicalSession(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(aliceHome, ".dotfile_sourced_marker")); !os.IsNotExist(err) {
 			t.Fatal("interactive shell dotfiles must not be sourced for graphical X11 launch")
 		}
-		chvtRep := readGraphicalProbe(t, probeDir, "chvt")
-		if len(chvtRep.Args) != 2 || chvtRep.Args[1] != "7" {
-			t.Fatalf("unexpected chvt args: %#v", chvtRep.Args)
+		if _, err := os.Stat(filepath.Join(probeDir, "chvt.json")); !os.IsNotExist(err) {
+			t.Fatal("direct X11 login attempted a VT handoff")
 		}
 	})
 
