@@ -1,0 +1,13 @@
+-- config.json --
+{
+  "license": "GPL-2.0-only",
+  "targets": {
+    "arch": {},
+    "nix": {},
+    "ebuild-binary": {
+      "category": "app-misc"
+    }
+  }
+}
+-- adoption-blockers.txt --
+Linux-only login manager, not Flatpak. Derive binary and archive members from GoReleaser; explicitly configure PAM/systemd/getty setup, post-install instructions and any privileged files. Verify actual current overlay semantics, console and display-manager installation; no automatic system activation. Wire draft attachment and retire legacy updater only after safe receiver handover.
