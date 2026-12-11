@@ -94,8 +94,14 @@ nfpms:
       - gocdm-nopam
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: packaging/gentoo/app-misc/gocdm-bin/gocdm-bin-9999.ebuild
+      name_template: "gocdm-bin-{{ .Version }}.ebuild"
 release:
   mode: replace
+  extra_files:
+    - glob: packaging/gentoo/app-misc/gocdm-bin/gocdm-bin-9999.ebuild
+      name_template: "gocdm-bin-{{ .Version }}.ebuild"
 snapshot:
   version_template: '{{ .Tag }}-next'
 changelog:
