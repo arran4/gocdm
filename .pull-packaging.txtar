@@ -2,6 +2,7 @@
 {
   "license": "GPL-2.0-only",
   "targets": {
+    "cask": {},
     "arch": {},
     "nix": {},
     "ebuild-binary": {
@@ -10,4 +11,4 @@
   }
 }
 -- adoption-blockers.txt --
-Linux-only login manager, not Flatpak. Derive binary and archive members from GoReleaser; explicitly configure PAM/systemd/getty setup, post-install instructions and any privileged files. Verify actual current overlay semantics, console and display-manager installation; no automatic system activation. Wire draft attachment and retire legacy updater only after safe receiver handover.
+Linux-only CLI and optional login manager. Include Linux Homebrew, Arch, Nix and Gentoo. GoReleaser builds gocdm (PAM, CGO) and gocdm-nopam (no PAM); only the PAM build currently has a tar archive. Add explicit no-PAM archive for CLI-only Homebrew installation or justify PAM dependency; select declared archive ID by target, do not conflate binaries. System integration is opt-in: verify service/getty/PAM setup and post-install notices for special Gentoo install, no automatic activation. Wire release publisher; keep Flatpak and Windows disabled.
