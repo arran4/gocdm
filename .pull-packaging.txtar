@@ -1,0 +1,19 @@
+-- config.json --
+{
+  "license": "GPL-2.0-only",
+  "targets": {
+    "cask": {
+      "binary": "gocdm"
+    },
+    "arch": {
+      "binary": "gocdm"
+    },
+    "nix": {
+      "binary": "gocdm"
+    },
+    "ebuild-binary": {
+      "category": "app-misc",
+      "binary": "gocdm"
+    }
+  }
+}
