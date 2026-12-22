@@ -8,3 +8,6 @@ serverargs=("-nolisten" "tcp")
 
 # Optional machine state on the TUI login: clock, os, battery; use none to hide.
 # loginstatus="clock os battery"
+
+# Optional post-authentication briefing (default: none).
+# loginbriefing="greeting session motd"

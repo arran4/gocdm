@@ -1,0 +1,232 @@
+//go:build !windows
+
+package cli
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/dialog"
+)
+
+const maxMOTD = 64 << 10
+const motdStateFile = "motd.sha256"
+
+func runLoginBriefing(request userLaunchRequest) error {
+	account := request.Account
+	cfg := request.Choice.Config
+	if cfg == nil || cfg.LoginBriefing == "" || cfg.LoginBriefing == "none" || account.UID <= 0 ||
+		os.Getuid() != account.UID || os.Geteuid() != account.UID {
+		return nil
+	}
+	// The launch helper intentionally starts with a minimal environment.
+	// tcell needs the validated terminal type from the future session.
+	term := config.EnvSliceToMap(request.Environment)["TERM"]
+	if term == "" {
+		term = "linux"
+	}
+	if err := os.Setenv("TERM", term); err != nil {
+		return err
+	}
+	return showAuthenticatedBriefing(request, "/etc/motd", dialog.ShowLoginBriefing, os.Stderr)
+}
+
+func showAuthenticatedBriefing(request userLaunchRequest, motdFile string, show func([]string, bool, ...any) (bool, error), warnings io.Writer) error {
+	cfg := request.Choice.Config
+	var lines []string
+	digest := ""
+	stateFD := -1
+	defer func() {
+		if stateFD >= 0 {
+			unix.Close(stateFD)
+		}
+	}()
+	for _, field := range strings.Fields(cfg.LoginBriefing) {
+		switch field {
+		case "greeting":
+			if name := strings.TrimSpace(safeMenuText(request.Account.Username)); name != "" {
+				lines = append(lines, "Signed in as "+name+".")
+			}
+		case "session":
+			if name := strings.TrimSpace(safeMenuText(request.Choice.Session.Name)); name != "" {
+				lines = append(lines, "Selected session: "+name)
+			}
+		case "motd":
+			raw := readBriefingMOTD(motdFile)
+			if raw == nil {
+				continue
+			}
+			display := strings.TrimSpace(strings.Map(func(r rune) rune {
+				switch {
+				case r == '\n' || r == '\t':
+					return r
+				case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+					return -1
+				default:
+					return r
+				}
+			}, strings.ToValidUTF8(string(raw), "�")))
+			if display == "" {
+				continue
+			}
+			sum := sha256.Sum256(raw)
+			digest = hex.EncodeToString(sum[:])
+			env := config.EnvSliceToMap(request.Environment)
+			stateFD, _ = openBriefingStateDir(request.Account.HomeDir, env["XDG_STATE_HOME"], request.Account.UID)
+			if stateFD >= 0 && readMOTDAck(stateFD, request.Account.UID) == digest {
+				digest = ""
+				continue
+			}
+			lines = append(lines, "Message of the day\n"+display)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	dismiss, err := show(lines, digest != "" && stateFD >= 0)
+	if err != nil {
+		return err
+	}
+	if dismiss && digest != "" && stateFD >= 0 {
+		if err := writeMOTDAck(stateFD, request.Account.UID, digest); err != nil {
+			fmt.Fprintln(warnings, "Warning: could not save MOTD preference; the message may appear next time.")
+		}
+	}
+	return nil
+}
+
+func readBriefingMOTD(path string) []byte {
+	file, err := (regularConfigFiles{}).Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxMOTD+1))
+	if err != nil || len(data) > maxMOTD {
+		return nil
+	}
+	return data
+}
+
+func openBriefingStateDir(home, xdg string, uid int) (int, error) {
+	if uid <= 0 || uid != os.Getuid() || uid != os.Geteuid() {
+		return -1, fmt.Errorf("MOTD state requires credentials of the non-root account")
+	}
+	base, dirs := home, []string{".local", "state", "gocdm"}
+	if filepath.IsAbs(xdg) {
+		base, dirs = filepath.Clean(xdg), []string{"gocdm"}
+		if _, err := os.Lstat(base); os.IsNotExist(err) {
+			// A missing configured state root may be created directly below
+			// its verified user-owned parent, not through arbitrary paths.
+			base, dirs = filepath.Dir(base), []string{filepath.Base(base), "gocdm"}
+		}
+	}
+	if !filepath.IsAbs(base) {
+		return -1, fmt.Errorf("MOTD state directory is not absolute")
+	}
+	fd, err := unix.Open(base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return -1, err
+	}
+	if err := verifyBriefingDir(fd, uid, false); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	for index, component := range dirs {
+		next, err := openBriefingSubdir(fd, component)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+		if err := verifyBriefingDir(fd, uid, index == len(dirs)-1); err != nil {
+			unix.Close(fd)
+			return -1, err
+		}
+	}
+	return fd, nil
+}
+
+func openBriefingSubdir(parent int, name string) (int, error) {
+	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW
+	fd, err := unix.Openat(parent, name, flags, 0)
+	if err != unix.ENOENT {
+		return fd, err
+	}
+	if err := unix.Mkdirat(parent, name, 0700); err != nil && err != unix.EEXIST {
+		return -1, err
+	}
+	return unix.Openat(parent, name, flags, 0)
+}
+
+func verifyBriefingDir(fd, uid int, private bool) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	var blocked uint32 = 0022
+	if private {
+		blocked = 0077
+	}
+	if st.Uid != uint32(uid) || uint32(st.Mode)&blocked != 0 {
+		return fmt.Errorf("MOTD state directory must be owned by the signed-in user and suitably private")
+	}
+	return nil
+}
+
+func readMOTDAck(dir, uid int) string {
+	fd, err := unix.Openat(dir, motdStateFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return ""
+	}
+	file := os.NewFile(uintptr(fd), motdStateFile)
+	defer file.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(uid) ||
+		uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG || uint32(st.Mode)&0077 != 0 {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 65))
+	if err != nil || len(data) != 64 {
+		return ""
+	}
+	return string(data)
+}
+
+func writeMOTDAck(dir, uid int, digest string) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(dir, motdStateFile, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if st.Uid != uint32(uid) || uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG || uint32(st.Mode)&0077 != 0 {
+			return fmt.Errorf("refusing unsafe MOTD preference file")
+		}
+	} else if err != unix.ENOENT {
+		return err
+	}
+	// No privileged writes, no writes through existing user-controlled
+	// links, and replacement is atomic inside the verified directory.
+	name := fmt.Sprintf(".motd.%d", os.Getpid())
+	fd, err := unix.Openat(dir, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	defer unix.Unlinkat(dir, name, 0)
+	file := os.NewFile(uintptr(fd), name)
+	_, writeErr := io.WriteString(file, digest)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return unix.Renameat(dir, name, dir, motdStateFile)
+}
