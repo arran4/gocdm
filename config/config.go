@@ -15,6 +15,7 @@ const SystemConfigPath = "/etc/cdmrc"
 
 type Config struct {
 	DialogRC           string
+	LoginStatus        string
 	CountFrom          int
 	Display            int
 	XTTY               string // "keep" or an absolute VT number
@@ -48,6 +49,14 @@ func parseConfigReader(r io.Reader, cfg *Config) error {
 		switch key {
 		case "dialogrc":
 			cfg.DialogRC = trimShellQuotes(value)
+		case "loginstatus":
+			fields := strings.Fields(trimShellQuotes(value))
+			for _, field := range fields {
+				if field != "clock" && field != "os" && field != "battery" && (field != "none" || len(fields) != 1) {
+					return fmt.Errorf("config line %d (loginstatus): use clock, os, battery or none", lineNo)
+				}
+			}
+			cfg.LoginStatus = strings.Join(fields, " ")
 		case "countfrom":
 			if v, err := strconv.Atoi(trimShellQuotes(value)); err == nil {
 				cfg.CountFrom = v

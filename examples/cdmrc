@@ -5,3 +5,6 @@ xtty=keep
 locktty=no
 startxlog="/dev/null"
 serverargs=("-nolisten" "tcp")
+
+# Optional machine state on the TUI login: clock, os, battery; use none to hide.
+# loginstatus="clock os battery"

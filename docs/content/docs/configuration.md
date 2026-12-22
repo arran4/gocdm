@@ -76,3 +76,35 @@ For a literal config file named `version`, `help` or `usage`, place it after `--
 `-dry-run` prints the selected command; `-debug-env` is a troubleshooting aid during
 actual preparation, not a promise to print an environment in every dry-run branch.
 Treat even redacted diagnostics as potentially personal before sharing them.
+
+### Login screen status and redraw
+
+For the graphical-in-the-terminal PAM login, the bottom-right status line
+shows the local clock and time zone, distribution name and system battery
+percentage by default. A machine without a readable system battery omits that
+field. Set the fields in display order in the trusted system `cdmrc`:
+
+```sh
+loginstatus="clock os"
+# Or hide the panel:
+# loginstatus=none
+```
+
+The supported fields are `clock`, `os`, and `battery`; a blank value
+uses the default. Narrow screens drop fields that do not fit in display order.
+Short screens hide the line to leave room for the login controls. Values are
+read from the local clock, OS metadata and system power-supply data; GoCDM
+does not run configuration-provided commands.
+
+If an asynchronous system message overwrites the interface, press **Ctrl+L**
+for a full redraw without clearing the current field, changing the selection or
+submitting a response. Navigation keys also refresh the display while keeping
+their usual action. On a numbered Linux VT, GoCDM also tries to redraw after it observes a
+switch away and back. A transition too quick to observe, or a TTY which
+does not expose active VT information, still has Ctrl+L. This repairs the
+display after a stray write; it does not
+suppress future messages emitted on the tty.
+
+PAM notices are still displayed in order. Personal mail, last-login details or
+home-directory files are not read by this status panel; account-specific notices
+belong in the authenticated PAM/session policy, not the pre-login display.

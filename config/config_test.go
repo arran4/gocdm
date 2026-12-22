@@ -104,3 +104,22 @@ func TestLoadConfigDefaultDiscoveryOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestLoginStatusConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		input, want string
+		invalid     bool
+	}{
+		{`loginstatus="os clock"`, "os clock", false},
+		{"loginstatus=none", "none", false},
+		{"loginstatus=mail", "", true},
+		{`loginstatus="none battery"`, "", true},
+	} {
+		cfg := DefaultConfig()
+		err := parseConfigReader(strings.NewReader(c.input), cfg)
+		if (err != nil) != c.invalid || cfg.LoginStatus != c.want {
+			t.Errorf("%s: value=%q err=%v", c.input, cfg.LoginStatus, err)
+		}
+	}
+}
