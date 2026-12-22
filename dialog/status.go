@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -86,6 +87,47 @@ func batteryLabel(root fs.FS) string {
 	return ""
 }
 
+func uptimeLabel(root fs.FS) string {
+	const maxUptimeLine = 128
+	file, err := root.Open("proc/uptime")
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxUptimeLine+1))
+	if err != nil || len(data) > maxUptimeLine {
+		return ""
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 {
+		return ""
+	}
+	whole, fraction, fractional := strings.Cut(fields[0], ".")
+	if whole == "" || strings.Trim(whole, "0123456789") != "" ||
+		(fractional && (fraction == "" || strings.Trim(fraction, "0123456789") != "")) {
+		return ""
+	}
+	seconds, err := strconv.ParseUint(whole, 10, 64)
+	if err != nil {
+		return ""
+	}
+	if seconds < 60 {
+		return "Up <1m"
+	}
+	minutes := seconds / 60
+	var parts []string
+	if days := minutes / 1440; days > 0 {
+		parts = append(parts, fmt.Sprintf("%dd", days))
+	}
+	if hours := minutes / 60 % 24; hours > 0 {
+		parts = append(parts, fmt.Sprintf("%dh", hours))
+	}
+	if remainder := minutes % 60; remainder > 0 {
+		parts = append(parts, fmt.Sprintf("%dm", remainder))
+	}
+	return "Up " + strings.Join(parts, " ")
+}
+
 func loginStatusText(fields []string, width int, now time.Time, root fs.FS) string {
 	var items []string
 	for _, field := range fields {
@@ -95,6 +137,8 @@ func loginStatusText(fields []string, width int, now time.Time, root fs.FS) stri
 			value = now.Format("Mon 02 Jan 15:04 MST")
 		case "os":
 			value = osLabel(root)
+		case "uptime":
+			value = uptimeLabel(root)
 		case "battery":
 			value = batteryLabel(root)
 		}

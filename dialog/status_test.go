@@ -51,3 +51,37 @@ func TestDetectReturnToLocalVT(t *testing.T) {
 		}
 	}
 }
+
+func TestUptimeStatus(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"under minute", "59.99 0.0\n", "Up <1m"},
+		{"hour minute", "3720.38 2.00\n", "Up 1h 2m"},
+		{"day only", "86400.01 2.00\n", "Up 1d"},
+		{"day hour minute", "183845.23 2.00\n", "Up 2d 3h 4m"},
+		{"negative", "-10.00 1.0\n", ""},
+		{"malformed", "1.2.3 2.0\n", ""},
+		{"missing field", "123.4\n", ""},
+		{"numeric overflow", strings.Repeat("9", 22) + " 0.0\n", ""},
+		{"oversized input", "1.00 0.0" + strings.Repeat(" ", 128), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fstest.MapFS{"proc/uptime": {Data: []byte(tc.input)}}
+			if got := uptimeLabel(files); got != tc.want {
+				t.Errorf("uptime = %q; want %q", got, tc.want)
+			}
+		})
+	}
+	now := time.Date(2026, 12, 22, 11, 34, 0, 0, time.UTC)
+	files := fstest.MapFS{"proc/uptime": {Data: []byte("3720.38 2.00\n")}}
+	fields := loginStatusFields([]any{LoginStatusOption{Fields: "clock uptime"}})
+	if got := loginStatusText(fields, 80, now, files); got != "Tue 22 Dec 11:34 UTC  |  Up 1h 2m" {
+		t.Errorf("wide status = %q", got)
+	}
+	if got := loginStatusText(fields, 26, now, files); got != "Tue 22 Dec 11:34 UTC" {
+		t.Errorf("compact status = %q", got)
+	}
+	if got := loginStatusText(fields, 80, now, fstest.MapFS{}); got != "Tue 22 Dec 11:34 UTC" {
+		t.Errorf("missing uptime status = %q", got)
+	}
+}

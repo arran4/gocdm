@@ -112,6 +112,7 @@ func TestLoginStatusConfiguration(t *testing.T) {
 		invalid     bool
 	}{
 		{`loginstatus="os clock"`, "os clock", false},
+		{`loginstatus="clock os uptime battery"`, "clock os uptime battery", false},
 		{"loginstatus=none", "none", false},
 		{"loginstatus=mail", "", true},
 		{`loginstatus="none battery"`, "", true},
