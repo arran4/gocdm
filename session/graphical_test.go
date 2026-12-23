@@ -3,7 +3,6 @@ package session
 import (
 	"embed"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -11,25 +10,11 @@ import (
 //go:embed testdata/graphical/*.desktop
 var graphicalDesktopFiles embed.FS
 
-func writeGraphicalFixture(t *testing.T, dir, filename string) string {
-	t.Helper()
-	data, err := graphicalDesktopFiles.ReadFile("testdata/graphical/" + filename)
-	if err != nil {
-		t.Fatalf("read embedded fixture %s: %v", filename, err)
-	}
-	target := filepath.Join(dir, filename)
-	if err := os.WriteFile(target, data, 0o644); err != nil {
-		t.Fatalf("write fixture %s: %v", filename, err)
-	}
-	return target
-}
-
 func TestParseGraphicalDesktopMetadataAndSections(t *testing.T) {
-	tmpDir := t.TempDir()
-
 	t.Run("parses Plasma Wayland DesktopID and DesktopNames and scopes out Desktop Action", func(t *testing.T) {
-		path := writeGraphicalFixture(t, tmpDir, "plasma.desktop")
+		path := "testdata/graphical/plasma.desktop"
 		d := NewDiscoverer()
+		d.Files = graphicalDesktopFiles
 		d.ExecLookPath = func(file string) (string, error) {
 			if file == "startplasma-wayland" {
 				return "/usr/bin/startplasma-wayland", nil
@@ -59,8 +44,9 @@ func TestParseGraphicalDesktopMetadataAndSections(t *testing.T) {
 	})
 
 	t.Run("does not double-wrap Plasma 6 entry already containing plasma-dbus-run-session-if-needed", func(t *testing.T) {
-		path := writeGraphicalFixture(t, tmpDir, "plasma_wrapped.desktop")
+		path := "testdata/graphical/plasma_wrapped.desktop"
 		d := NewDiscoverer()
+		d.Files = graphicalDesktopFiles
 		d.ExecLookPath = func(file string) (string, error) {
 			return file, nil
 		}
@@ -82,8 +68,9 @@ func TestParseGraphicalDesktopMetadataAndSections(t *testing.T) {
 	})
 
 	t.Run("parses X11 multi DesktopNames and quoted Exec without breaking quoting", func(t *testing.T) {
-		path := writeGraphicalFixture(t, tmpDir, "x11_quoted.desktop")
+		path := "testdata/graphical/x11_quoted.desktop"
 		d := NewDiscoverer()
+		d.Files = graphicalDesktopFiles
 		d.ExecLookPath = func(file string) (string, error) {
 			if file == "startxfce4" {
 				return "/usr/bin/startxfce4", nil
@@ -109,8 +96,9 @@ func TestParseGraphicalDesktopMetadataAndSections(t *testing.T) {
 
 	t.Run("skips Hidden=true and NoDisplay=true entries", func(t *testing.T) {
 		d := newMockDiscoverer()
+		d.Files = graphicalDesktopFiles
 		for _, fname := range []string{"hidden.desktop", "nodisplay.desktop"} {
-			p := writeGraphicalFixture(t, tmpDir, fname)
+			p := "testdata/graphical/" + fname
 			if _, err := d.parseDesktopFile(p, "W"); err == nil {
 				t.Fatalf("expected hidden/nodisplay desktop file %s to be skipped", fname)
 			}

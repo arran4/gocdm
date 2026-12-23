@@ -44,17 +44,13 @@ func TestValidateTTYStreams(t *testing.T) {
 		}
 	}
 }
-func mockEnvFiles(t *testing.T, scenario *sessionScenario) {
+func mockNoAccountLookup(t *testing.T, scenario *sessionScenario) {
 	t.Helper()
-	directory := t.TempDir()
-	scenario.authentication.passwdFile = directory + "/passwd"
-	scenario.executor.environment.pamEnvFile = directory + "/pam_env.conf"
-	if err := os.WriteFile(scenario.authentication.passwdFile, []byte(currentUsername()+":x:1000:1000:User:/home/user:/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
+	scenario.authentication.lookup = func(string, string) (*config.AccountInfo, error) {
+		t.Fatal("unexpected OS account lookup")
+		return nil, nil
 	}
-	if err := os.WriteFile(scenario.executor.environment.pamEnvFile, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	scenario.executor.environment.pamEnvFile = ""
 }
 
 func TestRunDryRunNoSessions(t *testing.T) {
@@ -73,7 +69,7 @@ func TestRunDryRunNoSessions(t *testing.T) {
 
 func TestRunLoginModePromptFailure(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
 
 	scenario.authentication.newAuthenticator = func(service string) auth.ConversationAuthenticator {
@@ -83,15 +79,7 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 	scenario.authentication.conversation = func(context.Context, Selection, *config.Config, Streams) (auth.Conversation, error) {
 		return nil, fmt.Errorf("prompt failed")
 	}
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-test.cdmrc")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-test.cdmrc")
 
 	var outputBuffer bytes.Buffer
 	scenario.streams.Err = &outputBuffer
@@ -110,7 +98,7 @@ func TestRunLoginModePromptFailure(t *testing.T) {
 }
 func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
 
 	scenario.authentication.newAuthenticator = func(service string) auth.ConversationAuthenticator {
@@ -121,15 +109,7 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 
 		return &testConversation{responses: []string{"demo", "badpass"}}, nil
 	}
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-test.cdmrc")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-test.cdmrc")
 
 	var outputBuffer bytes.Buffer
 	scenario.streams.Err = &outputBuffer
@@ -148,7 +128,6 @@ func TestRunLoginModeAuthenticationFailure(t *testing.T) {
 }
 func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
 	mockUnsupported(t, scenario)
 
 	scenario.process.UID = 0
@@ -202,11 +181,7 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 	scenario.authentication.passwdFile = passwdPath
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "echo-hi.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-hi.cdmrc")
 	exited := false
 	code := -1
 	scenario.run(Selection{ConfigPath: configPath, Mode: ModeSelectLogin}, func(c int) { exited = true; code = c })
@@ -229,22 +204,9 @@ func TestRunLoginModeConsoleIntegrationHarness(t *testing.T) {
 }
 func TestRunWaylandSessionDryRun(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mockNoAccountLookup(t, scenario)
 
-	t.Cleanup(func() {
-		if err := os.RemoveAll(tmpDir); err != nil {
-			t.Errorf("cleanup failed: %v", err)
-		}
-	})
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "sway.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("sway.cdmrc")
 	exited := false
 	code := -1
 	mockExit := func(c int) {
@@ -269,11 +231,7 @@ func TestRunWaylandSessionDryRun(t *testing.T) {
 }
 func TestRunConsoleSessionDryRun(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mockNoAccountLookup(t, scenario)
 
 	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		d := session.NewDiscoverer()
@@ -281,17 +239,7 @@ func TestRunConsoleSessionDryRun(t *testing.T) {
 		return d.Discover(userHome)
 	}
 
-	t.Cleanup(func() {
-
-		if err := os.RemoveAll(tmpDir); err != nil {
-			t.Errorf("cleanup failed: %v", err)
-		}
-	})
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "echo-test.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-test.cdmrc")
 	exited := false
 	code := -1
 	mockExit := func(c int) {
@@ -306,12 +254,8 @@ func TestRunConsoleSessionDryRun(t *testing.T) {
 }
 func TestRunXSessionDryRun(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	scenario.selector.discover = func(userHome string) ([]session.Session, error) {
 		d := session.NewDiscoverer()
@@ -319,17 +263,7 @@ func TestRunXSessionDryRun(t *testing.T) {
 		return d.Discover(userHome)
 	}
 
-	t.Cleanup(func() {
-
-		if err := os.RemoveAll(tmpDir); err != nil {
-			t.Errorf("cleanup failed: %v", err)
-		}
-	})
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "startx.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("startx.cdmrc")
 	exited := false
 	code := -1
 	mockExit := func(c int) {
@@ -344,7 +278,7 @@ func TestRunXSessionDryRun(t *testing.T) {
 }
 func TestRunConsoleEmptyCommand(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	tmpDir, err := os.MkdirTemp("", "cdm-test")
 	if err != nil {
 		t.Fatal(err)
@@ -363,11 +297,7 @@ func TestRunConsoleEmptyCommand(t *testing.T) {
 		}
 	})
 	t.Setenv("HOME", tmpDir)
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "empty-command.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("empty-command.cdmrc")
 	exited := false
 	code := -1
 	mockExit := func(c int) {
@@ -381,7 +311,7 @@ func TestRunConsoleEmptyCommand(t *testing.T) {
 }
 func TestRunInvalidConfig(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	exited := false
 	code := -1
 	mockExit := func(c int) {
@@ -395,23 +325,10 @@ func TestRunInvalidConfig(t *testing.T) {
 }
 func TestRunXSessionLockTTYActive(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(tmpDir); err != nil {
-			t.Errorf("cleanup failed: %v", err)
-		}
-	})
 	scenario.planner.displays = inactiveTestDisplay{}
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "locked-x11.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("locked-x11.cdmrc")
 	exited := false
 	code := -1
 	mockExit := func(c int) {

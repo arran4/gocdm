@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"testing"
 
 	"github.com/arran4/gocdm/auth"
@@ -39,6 +38,18 @@ func newSessionScenario(t *testing.T) *sessionScenario {
 	scenario.authentication.tty = func(io.Reader) (string, error) { return "tty2", nil }
 	scenario.authentication.newAuthenticator = func(string) auth.ConversationAuthenticator { return mockAuthenticator{} }
 	return scenario
+}
+
+// useConfigFixture exercises the real loader with an embedded, explicit config.
+func (scenario *sessionScenario) useConfigFixture(name string) string {
+	scenario.configFiles = config.NewLoader(config.ConfigPaths{}, scenarioFixtures)
+	scenario.configure = func(request Selection, mode OperatingMode) (*config.Config, error) {
+		if mode == ModeGettyLogin {
+			return scenario.configFiles.LoadSystem(request.ConfigPath)
+		}
+		return scenario.configFiles.Load(request.ConfigPath)
+	}
+	return "testdata/scenarios/" + name
 }
 
 func mockUnsupported(t *testing.T, scenario *sessionScenario) {
@@ -128,14 +139,4 @@ func testConversationCredentials(conversation auth.Conversation) (string, string
 		return "", "", err
 	}
 	return username, response, nil
-}
-
-func currentUsername() string {
-	if envUser := os.Getenv("USER"); envUser != "" {
-		return envUser
-	}
-	if u, err := user.Current(); err == nil {
-		return u.Username
-	}
-	return ""
 }

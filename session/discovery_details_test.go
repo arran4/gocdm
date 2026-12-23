@@ -1,54 +1,20 @@
 package session
 
 import (
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestDiscoveryDetails(t *testing.T) {
-	// Setup test environment (same as TestDiscoverSessions)
-	tmpDir, err := os.MkdirTemp("", "cdm-test-details")
-	if err != nil {
-		t.Fatal(err)
+	const legacyPath = "x11/legacy_x11"
+	const standardPath = "xsessions/standard.desktop"
+	d := newMockDiscoverer()
+	d.X11Dir, d.XSessionsDir, d.WaylandDir, d.ShellsFile = "x11", "xsessions", "", ""
+	d.Files = fstest.MapFS{
+		legacyPath:   {Data: []byte(scenarioFixture(t, "executable.sh")), Mode: 0755},
+		standardPath: {Data: []byte(scenarioFixture(t, "standard.desktop"))},
 	}
-	defer os.RemoveAll(tmpDir)
-	testCommand := setupPathExecutable(t, tmpDir)
-
-	x11Dir := filepath.Join(tmpDir, "etc", "X11", "Sessions")
-	xsessionsDir := filepath.Join(tmpDir, "usr", "share", "xsessions")
-	waylandSessionsDir := filepath.Join(tmpDir, "usr", "share", "wayland-sessions")
-	userHome := filepath.Join(tmpDir, "home", "user")
-	userConfigWayland := filepath.Join(userHome, ".config", "wayland-sessions")
-
-	dirs := []string{x11Dir, xsessionsDir, waylandSessionsDir, userHome, userConfigWayland}
-	for _, d := range dirs {
-		if err := os.MkdirAll(d, 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// 1. Legacy X11 Session
-	legacyPath := filepath.Join(x11Dir, "legacy_x11")
-	if err := os.WriteFile(legacyPath, []byte("#!/bin/sh\necho legacy"), 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Standard XSession .desktop
-	standardPath := filepath.Join(xsessionsDir, "standard.desktop")
-	desktopContent := "[Desktop Entry]\n" +
-		"Name=Standard X Session\n" +
-		"Exec=" + testCommand + "\n"
-	if err := os.WriteFile(standardPath, []byte(desktopContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	d := NewDiscoverer()
-	d.X11Dir, d.XSessionsDir, d.WaylandDir = x11Dir, xsessionsDir, waylandSessionsDir
-	d.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
-	sessions, err := d.Discover(userHome)
+	sessions, err := d.Discover("")
 	if err != nil {
 		t.Fatalf("DiscoverSessions failed: %v", err)
 	}

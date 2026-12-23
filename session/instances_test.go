@@ -2,9 +2,9 @@ package session
 
 import (
 	"io"
-	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestDiscoverersHaveIndependentInputs(t *testing.T) {
@@ -12,11 +12,11 @@ func TestDiscoverersHaveIndependentInputs(t *testing.T) {
 	for _, name := range []string{"first-shell", "second-shell"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
 			discoverer := NewDiscoverer()
-			discoverer.X11Dir = filepath.Join(root, "absent-x11")
-			discoverer.XSessionsDir = filepath.Join(root, "absent-desktops")
-			discoverer.WaylandDir = filepath.Join(root, "absent-wayland")
+			discoverer.Files = fstest.MapFS{}
+			discoverer.X11Dir = "absent-x11"
+			discoverer.XSessionsDir = "absent-desktops"
+			discoverer.WaylandDir = "absent-wayland"
 			discoverer.ShellsFile = name
 			discoverer.OpenShells = func(path string) (io.ReadCloser, error) {
 				if path != name {

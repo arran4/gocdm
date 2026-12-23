@@ -1,0 +1,3 @@
+[Desktop Entry]
+Name=Standard X Session
+Exec=test-session-cmd

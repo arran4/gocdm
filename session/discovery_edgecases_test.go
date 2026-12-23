@@ -2,27 +2,12 @@ package session
 
 import (
 	"embed"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 //go:embed testdata/edgecases/*.desktop
 var edgecaseDesktopFiles embed.FS
-
-func writeEmbeddedDesktop(t *testing.T, baseDir, name string) string {
-	t.Helper()
-	content, err := edgecaseDesktopFiles.ReadFile("testdata/edgecases/" + name)
-	if err != nil {
-		t.Fatalf("read embedded desktop %s: %v", name, err)
-	}
-	path := filepath.Join(baseDir, name)
-	if err := os.WriteFile(path, content, 0o644); err != nil {
-		t.Fatalf("write desktop %s: %v", name, err)
-	}
-	return path
-}
 
 func newMockDiscoverer() *Discoverer {
 	d := NewDiscoverer()
@@ -33,14 +18,9 @@ func newMockDiscoverer() *Discoverer {
 }
 
 func TestParseDesktopFileWhitespaceAroundEquals(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "desktop-whitespace")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-	path := writeEmbeddedDesktop(t, tmpDir, "whitespace.desktop")
-
 	d := newMockDiscoverer()
+	d.Files = edgecaseDesktopFiles
+	path := "testdata/edgecases/whitespace.desktop"
 	s, err := d.parseDesktopFile(path, "X")
 	if err != nil {
 		t.Fatalf("parseDesktopFile failed: %v", err)
@@ -54,14 +34,9 @@ func TestParseDesktopFileWhitespaceAroundEquals(t *testing.T) {
 }
 
 func TestParseDesktopFileLocalizedNameFallback(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "desktop-localized")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-	path := writeEmbeddedDesktop(t, tmpDir, "localized_name_only.desktop")
-
 	d := newMockDiscoverer()
+	d.Files = edgecaseDesktopFiles
+	path := "testdata/edgecases/localized_name_only.desktop"
 	s, err := d.parseDesktopFile(path, "W")
 	if err != nil {
 		t.Fatalf("parseDesktopFile failed: %v", err)
@@ -75,14 +50,9 @@ func TestParseDesktopFileLocalizedNameFallback(t *testing.T) {
 }
 
 func TestParseDesktopFileQuotedExecPreserved(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "desktop-quoted")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-	path := writeEmbeddedDesktop(t, tmpDir, "quoted_exec.desktop")
-
 	d := newMockDiscoverer()
+	d.Files = edgecaseDesktopFiles
+	path := "testdata/edgecases/quoted_exec.desktop"
 	s, err := d.parseDesktopFile(path, "X")
 	if err != nil {
 		t.Fatalf("parseDesktopFile failed: %v", err)

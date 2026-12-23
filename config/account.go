@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io/fs"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -49,6 +50,10 @@ func ValidateHomeDir(homeDir string) error {
 // that file is used directly (for deterministic testing). Otherwise OS NSS lookup
 // via os/user.Lookup is used with /etc/passwd queried for the login shell.
 func LookupAccount(username, passwdFile string) (*AccountInfo, error) {
+	return lookupAccount(username, passwdFile, nil)
+}
+
+func lookupAccount(username, passwdFile string, files fs.FS) (*AccountInfo, error) {
 	if username == "" {
 		return nil, fmt.Errorf("username is required")
 	}
@@ -57,7 +62,7 @@ func LookupAccount(username, passwdFile string) (*AccountInfo, error) {
 	}
 
 	if passwdFile != "" && passwdFile != "/etc/passwd" {
-		entry, err := LoadPasswdEntry(passwdFile, username)
+		entry, err := loadPasswdEntry(passwdFile, username, files)
 		if err != nil {
 			return nil, err
 		}
