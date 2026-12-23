@@ -40,6 +40,7 @@ type Discoverer struct {
 	ShellsFile                       string
 	OpenShells                       func(string) (io.ReadCloser, error)
 	Notices                          io.Writer
+	Files                            fs.FS // optional ordinary session filesystem; nil uses the host
 }
 
 func NewDiscoverer() *Discoverer {
@@ -51,7 +52,25 @@ func NewDiscoverer() *Discoverer {
 
 func DiscoverSessions(home string) ([]Session, error) { return NewDiscoverer().Discover(home) }
 
+func (discoverer *Discoverer) readDir(path string) ([]fs.DirEntry, error) {
+	if discoverer.Files != nil {
+		return fs.ReadDir(discoverer.Files, filepath.ToSlash(path))
+	}
+	return os.ReadDir(path)
+}
+
+func (discoverer *Discoverer) stat(path string) (fs.FileInfo, error) {
+	if discoverer.Files != nil {
+		return fs.Stat(discoverer.Files, filepath.ToSlash(path))
+	}
+	return os.Stat(path)
+}
+
 func (discoverer *Discoverer) Discover(home string) ([]Session, error) {
+	return discoverer.discover(home, os.Geteuid() == 0)
+}
+
+func (discoverer *Discoverer) discover(home string, rejectUserSymlinks bool) ([]Session, error) {
 	var sessions []Session
 	seen := make(map[ID]bool)
 	add := func(found []Session) {
@@ -64,7 +83,7 @@ func (discoverer *Discoverer) Discover(home string) ([]Session, error) {
 		}
 	}
 	if home != "" {
-		reject := os.Geteuid() == 0
+		reject := rejectUserSymlinks
 		found, err := discoverer.discoverUserSessions(home, reject)
 		if err != nil {
 			return nil, err
@@ -85,7 +104,7 @@ func (discoverer *Discoverer) Discover(home string) ([]Session, error) {
 	}
 	sources = append(sources, source{discoverer.XSessionsDir, X11, false}, source{discoverer.WaylandDir, Wayland, false})
 	for _, source := range sources {
-		reject := source.user && os.Geteuid() == 0
+		reject := source.user && rejectUserSymlinks
 		if reject {
 			relative, err := filepath.Rel(home, source.directory)
 			if err != nil {
@@ -151,7 +170,7 @@ func (discoverer *Discoverer) discoverUserSessions(home string, reject bool) ([]
 		if reject {
 			info, err = os.Lstat(path)
 		} else {
-			info, err = os.Stat(path)
+			info, err = discoverer.stat(path)
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -178,7 +197,7 @@ func (discoverer *Discoverer) discoverDesktopSource(dir string, kind Kind, rejec
 	if dir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := discoverer.readDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -226,7 +245,7 @@ func (discoverer *Discoverer) discoverX11Sessions() ([]Session, error) {
 	if discoverer.X11Dir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(discoverer.X11Dir)
+	entries, err := discoverer.readDir(discoverer.X11Dir)
 	if err != nil {
 		return nil, err
 	}

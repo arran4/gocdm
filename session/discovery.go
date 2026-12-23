@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/arran4/gocdm/internal/commandline"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,8 +83,15 @@ type unusableDesktop struct {
 func (err *unusableDesktop) Error() string { return err.cause.Error() }
 func (err *unusableDesktop) Unwrap() error { return err.cause }
 
+func (d *Discoverer) openDesktop(path string) (fs.File, error) {
+	if d.Files != nil {
+		return d.Files.Open(filepath.ToSlash(path))
+	}
+	return openDesktopEntry(path)
+}
+
 func (d *Discoverer) parseDesktopFile(path string, defaultType Kind) (candidate Session, result error) {
-	file, err := openDesktopEntry(path)
+	file, err := d.openDesktop(path)
 	if err != nil {
 		return Session{}, err
 	}
