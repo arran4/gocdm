@@ -16,13 +16,15 @@ import (
 // before submitting it. Simulation screens never touch a real terminal.
 type promptScreen struct {
 	tcell.SimulationScreen
-	stage, finishes    int
-	input              string
-	visible            bool
-	cancel             bool
-	onDraw             func()
-	initFailure, error error
-	frame              string
+	stage, finishes      int
+	syncs, beforeRefresh int
+	refresh              bool
+	input                string
+	visible              bool
+	cancel               bool
+	onDraw               func()
+	initFailure, error   error
+	frame                string
 }
 
 func (screen *promptScreen) Init() error {
@@ -31,6 +33,7 @@ func (screen *promptScreen) Init() error {
 	}
 	return screen.SimulationScreen.Init()
 }
+func (screen *promptScreen) Sync() { screen.syncs++; screen.SimulationScreen.Sync() }
 func (screen *promptScreen) Fini() { screen.finishes++; screen.SimulationScreen.Fini() }
 func (screen *promptScreen) Show() {
 	screen.SimulationScreen.Show()
@@ -72,6 +75,19 @@ func (screen *promptScreen) Show() {
 		}
 		if !screen.visible && (strings.Contains(screen.frame, "Ω") || !strings.Contains(screen.frame, "*")) {
 			screen.error = errors.New("hidden response was not masked")
+		}
+		if screen.refresh {
+			screen.beforeRefresh = screen.syncs
+			queue(tcell.KeyCtrlL, 0)
+		} else {
+			queue(tcell.KeyEnter, 0)
+		}
+		return
+	}
+	if screen.stage == 2 && screen.refresh {
+		screen.stage++
+		if screen.syncs <= screen.beforeRefresh {
+			screen.error = errors.New("Ctrl+L did not request a full terminal sync")
 		}
 		queue(tcell.KeyEnter, 0)
 	}
@@ -219,7 +235,7 @@ func TestConversationRenderedLayout(t *testing.T) {
 						cancel <= y || cancel > y+2 || findConversationRow(rows, button) != cancel {
 						t.Errorf("prompt=%d notice=%d cursor=(%d,%d,%t) buttons=%d", prompt, notice, x, y, focused, cancel)
 					}
-					if delta := prompt - size.height/2; delta < -3 || delta > 1 || x < (size.width-50)/2 || x > size.width/2 {
+					if delta := prompt - size.height/2; delta < -3 || delta > 1 || x < (size.width-conversationWidth(size.width))/2 || x > size.width/2 {
 						t.Errorf("prompt and field are not centered: prompt=%d cursor=(%d,%d)", prompt, x, y)
 					}
 					screen.key(t, tcell.KeyRune, '!')
@@ -279,7 +295,7 @@ func TestConversationWrapsAndPreservesResponseOnResize(t *testing.T) {
 
 func TestConversationNoticeAcknowledgementCanScroll(t *testing.T) {
 	t.Parallel()
-	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 24}
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 14}
 	screen.actions = []func([]string, *conversationScreen){
 		func(rows []string, screen *conversationScreen) {
 			if title, button := findConversationRow(rows, "PgUp/PgDn"), findConversationRow(rows, "Continue"); title < 0 || button-title > 13 || findConversationRow(rows, "First notice") < 0 {
@@ -403,5 +419,28 @@ func TestSessionMenuDiagnosticsFromDetails(t *testing.T) {
 	)
 	if err != nil || idx != 0 {
 		t.Fatalf("menu selection after closing reports: index=%d error=%v", idx, err)
+	}
+}
+
+func TestCtrlLRefreshKeepsMaskedPromptResponse(t *testing.T) {
+	screen := &promptScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), input: "Ω", refresh: true}
+	conversation := NewConversation("Login", "", "dev", ScreenOption{Screen: screen}, LoginStatusOption{Fields: "none"})
+	response, err := conversation.Prompt(auth.Prompt{Style: auth.PromptHidden, Text: "Password:"})
+	if err != nil || response != "Ω" || screen.error != nil || screen.syncs <= screen.beforeRefresh {
+		t.Fatalf("redraw lost state: accepted=%t syncs=%d error=%v screen=%v", response == "Ω", screen.syncs, err, screen.error)
+	}
+}
+
+func TestNoticeOnlyWelcomeUsesSpaceWithoutHidingButtons(t *testing.T) {
+	screen := &conversationScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 80, height: 25}
+	screen.actions = []func([]string, *conversationScreen){func(rows []string, screen *conversationScreen) {
+		message, buttons := findConversationRow(rows, "Previous login"), findConversationRow(rows, "Continue")
+		if message < 0 || buttons-message < 6 || findConversationRow(rows, "Cancel") != buttons {
+			t.Errorf("welcome panel too small or missing controls: notice=%d buttons=%d", message, buttons)
+		}
+		screen.key(t, tcell.KeyEnter, 0)
+	}}
+	if err := NewConversation("Login", "", "dev", ScreenOption{Screen: screen}, LoginStatusOption{Fields: "none"}).Messages([]auth.Notice{{Style: auth.NoticeInfo, Text: "Previous login"}}); err != nil {
+		t.Fatal(err)
 	}
 }

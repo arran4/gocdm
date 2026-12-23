@@ -1,0 +1,157 @@
+package dialog
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+)
+
+// LoginStatusOption selects only machine-wide, unprivileged display fields.
+// Empty selects the normal default; "none" hides the panel.
+type LoginStatusOption struct{ Fields string }
+
+const defaultLoginStatus = "clock os battery"
+
+func loginStatusFields(options []any) []string {
+	for i := len(options) - 1; i >= 0; i-- {
+		if opt, ok := options[i].(LoginStatusOption); ok && opt.Fields != "" {
+			return strings.Fields(opt.Fields)
+		}
+	}
+	return strings.Fields(defaultLoginStatus)
+}
+
+func safeStatusLabel(value string) string {
+	value = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
+			return -1
+		}
+		return r
+	}, value))
+	return value
+}
+
+func osLabel(root fs.FS) string {
+	if data, err := fs.ReadFile(root, "etc/os-release"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if raw, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				if quoted, err := strconv.Unquote(raw); err == nil {
+					raw = quoted
+				} else {
+					raw = strings.Trim(raw, "'\"")
+				}
+				if v := safeStatusLabel(raw); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return runtime.GOOS
+}
+
+func batteryLabel(root fs.FS) string {
+	const dir = "sys/class/power_supply"
+	entries, err := fs.ReadDir(root, dir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		name := path.Join(dir, entry.Name())
+		kind, err := fs.ReadFile(root, path.Join(name, "type"))
+		if err != nil || strings.TrimSpace(string(kind)) != "Battery" {
+			continue
+		}
+		// A removable peripheral's battery is not a system power source.
+		if scope, err := fs.ReadFile(root, path.Join(name, "scope")); err == nil && strings.TrimSpace(string(scope)) == "Device" {
+			continue
+		}
+		raw, err := fs.ReadFile(root, path.Join(name, "capacity"))
+		if err != nil {
+			continue
+		}
+		value, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err == nil && value >= 0 && value <= 100 {
+			return fmt.Sprintf("Battery %d%%", value)
+		}
+	}
+	return ""
+}
+
+func loginStatusText(fields []string, width int, now time.Time, root fs.FS) string {
+	var items []string
+	for _, field := range fields {
+		var value string
+		switch field {
+		case "clock":
+			value = now.Format("Mon 02 Jan 15:04 MST")
+		case "os":
+			value = osLabel(root)
+		case "battery":
+			value = batteryLabel(root)
+		}
+		if value != "" {
+			candidate := strings.Join(append(items, value), "  |  ")
+			if tview.TaggedStringWidth(tview.Escape(candidate)) <= width {
+				items = append(items, value)
+			}
+		}
+	}
+	return strings.Join(items, "  |  ")
+}
+
+// Draw on the event loop. A status line never touches user accounts or mail.
+func addLoginStatus(app *tview.Application, root *tview.Flex, options []any) time.Duration {
+	fields := loginStatusFields(options)
+	if len(fields) == 0 || fields[0] == "none" {
+		return 0
+	}
+	line := tview.NewTextView().SetTextAlign(tview.AlignRight).SetTextColor(tcell.ColorSilver).SetWrap(false)
+	line.SetBackgroundColor(root.GetBackgroundColor())
+	root.AddItem(line, 0, 0, false)
+	previous := app.GetBeforeDrawFunc()
+	files := os.DirFS("/")
+	lastText := ""
+	lastHeight := -1
+	lastWidth := -1
+	var lastRead time.Time
+	app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		if previous != nil && previous(screen) {
+			return true
+		}
+		w, h := screen.Size()
+		text := ""
+		if h >= 20 && w >= 28 {
+			now := time.Now()
+			if w != lastWidth || lastHeight == 0 || now.Sub(lastRead) >= 15*time.Second {
+				text = loginStatusText(fields, w-2, now, files)
+				lastRead = now
+			} else {
+				text = lastText
+			}
+		}
+		lastWidth = w
+		rows := 0
+		if text != "" {
+			rows = 1
+		}
+		if rows != lastHeight {
+			root.ResizeItem(line, rows, 0)
+			lastHeight = rows
+		}
+		if text != lastText {
+			line.SetText(text + " ")
+			lastText = text
+		}
+		return false
+	})
+	return 15 * time.Second
+}
