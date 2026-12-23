@@ -56,8 +56,8 @@ func parseConfigReader(r io.Reader, cfg *Config) error {
 		case "loginstatus":
 			fields := strings.Fields(trimShellQuotes(value))
 			for _, field := range fields {
-				if field != "clock" && field != "os" && field != "battery" && field != "uptime" && (field != "none" || len(fields) != 1) {
-					return fmt.Errorf("config line %d (loginstatus): use clock, os, uptime, battery or none", lineNo)
+				if field != "clock" && field != "os" && field != "battery" && field != "uptime" && field != "network" && field != "ssid" && (field != "none" || len(fields) != 1) {
+					return fmt.Errorf("config line %d (loginstatus): use clock, os, uptime, battery, network, ssid or none", lineNo)
 				}
 			}
 			cfg.LoginStatus = strings.Join(fields, " ")

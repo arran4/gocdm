@@ -15,12 +15,26 @@ import (
 
 var ErrCancelled = errors.New("cancelled")
 
+type dialogRefresh struct {
+	interval   time.Duration
+	invalidate func()
+	ready      *tcell.EventKey
+	stop       func()
+}
+
 // Cancellation posts an event after the first draw. Only tview's event loop
 // calls Stop while Run is active, including when it races with dialog exit.
-func runDialog(app *tview.Application, root tview.Primitive, parent context.Context, refreshEvery ...time.Duration) error {
+func runDialog(app *tview.Application, root tview.Primitive, parent context.Context, refreshOptions ...dialogRefresh) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	defer app.Stop()
+	var refresh dialogRefresh
+	if len(refreshOptions) > 0 {
+		refresh = refreshOptions[0]
+	}
+	if refresh.stop != nil {
+		defer refresh.stop()
+	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(ErrCancelled, err)
 	}
@@ -36,8 +50,13 @@ func runDialog(app *tview.Application, root tview.Primitive, parent context.Cont
 			app.Stop()
 			return nil
 		}
+		if event == refresh.ready {
+			return nil
+		}
 		if event == refreshEvent {
-			// Consumed by the wrapper; tview redraws without touching fields.
+			if refresh.invalidate != nil {
+				refresh.invalidate()
+			}
 			return nil
 		}
 		if activeScreen != nil && resyncKey(event.Key()) {
@@ -46,6 +65,9 @@ func runDialog(app *tview.Application, root tview.Primitive, parent context.Cont
 			activeScreen.Sync()
 		}
 		if event == resumeEvent || event.Key() == tcell.KeyCtrlL {
+			if refresh.invalidate != nil {
+				refresh.invalidate()
+			}
 			return nil
 		}
 		if inputCapture != nil {
@@ -71,8 +93,8 @@ func runDialog(app *tview.Application, root tview.Primitive, parent context.Cont
 		case screen = <-started:
 		}
 		var ticks <-chan time.Time
-		if len(refreshEvery) > 0 && refreshEvery[0] > 0 {
-			ticker := time.NewTicker(refreshEvery[0])
+		if refresh.interval > 0 {
+			ticker := time.NewTicker(refresh.interval)
 			defer ticker.Stop()
 			ticks = ticker.C
 		}

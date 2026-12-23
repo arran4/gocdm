@@ -19,17 +19,17 @@ func TestLoginStatusUsesOnlyMachineData(t *testing.T) {
 	now := time.Date(2026, 12, 22, 11, 34, 0, 0, time.UTC)
 	want := "Tue 22 Dec 11:34 UTC  |  Example Linux  |  Battery 73%"
 	fields := loginStatusFields(nil)
-	if got := loginStatusText(fields, 80, now, files); got != want {
+	if got := loginStatusText(fields, 80, now, files, NetworkStatus{}); got != want {
 		t.Errorf("status = %q", got)
 	}
-	if got := loginStatusText(fields, 28, now, files); got != "Tue 22 Dec 11:34 UTC" {
+	if got := loginStatusText(fields, 28, now, files, NetworkStatus{}); got != "Tue 22 Dec 11:34 UTC" {
 		t.Errorf("compact status = %q", got)
 	}
-	if got := loginStatusText(loginStatusFields([]any{LoginStatusOption{Fields: "none"}}), 80, now, files); got != "" {
+	if got := loginStatusText(loginStatusFields([]any{LoginStatusOption{Fields: "none"}}), 80, now, files, NetworkStatus{}); got != "" {
 		t.Errorf("opt-out = %q", got)
 	}
 	delete(files, "sys/class/power_supply/BAT0/capacity")
-	if got := loginStatusText(fields, 80, now, files); strings.Contains(got, "Battery") || strings.Contains(got, "Private") {
+	if got := loginStatusText(fields, 80, now, files, NetworkStatus{}); strings.Contains(got, "Battery") || strings.Contains(got, "Private") {
 		t.Errorf("unexpected value = %q", got)
 	}
 }
@@ -75,13 +75,13 @@ func TestUptimeStatus(t *testing.T) {
 	now := time.Date(2026, 12, 22, 11, 34, 0, 0, time.UTC)
 	files := fstest.MapFS{"proc/uptime": {Data: []byte("3720.38 2.00\n")}}
 	fields := loginStatusFields([]any{LoginStatusOption{Fields: "clock uptime"}})
-	if got := loginStatusText(fields, 80, now, files); got != "Tue 22 Dec 11:34 UTC  |  Up 1h 2m" {
+	if got := loginStatusText(fields, 80, now, files, NetworkStatus{}); got != "Tue 22 Dec 11:34 UTC  |  Up 1h 2m" {
 		t.Errorf("wide status = %q", got)
 	}
-	if got := loginStatusText(fields, 26, now, files); got != "Tue 22 Dec 11:34 UTC" {
+	if got := loginStatusText(fields, 26, now, files, NetworkStatus{}); got != "Tue 22 Dec 11:34 UTC" {
 		t.Errorf("compact status = %q", got)
 	}
-	if got := loginStatusText(fields, 80, now, fstest.MapFS{}); got != "Tue 22 Dec 11:34 UTC" {
+	if got := loginStatusText(fields, 80, now, fstest.MapFS{}, NetworkStatus{}); got != "Tue 22 Dec 11:34 UTC" {
 		t.Errorf("missing uptime status = %q", got)
 	}
 }

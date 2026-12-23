@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -128,7 +129,7 @@ func uptimeLabel(root fs.FS) string {
 	return "Up " + strings.Join(parts, " ")
 }
 
-func loginStatusText(fields []string, width int, now time.Time, root fs.FS) string {
+func loginStatusText(fields []string, width int, now time.Time, root fs.FS, network NetworkStatus) string {
 	var items []string
 	for _, field := range fields {
 		var value string
@@ -141,6 +142,12 @@ func loginStatusText(fields []string, width int, now time.Time, root fs.FS) stri
 			value = uptimeLabel(root)
 		case "battery":
 			value = batteryLabel(root)
+		case "network":
+			value = safeStatusLabel(network.Link)
+		case "ssid":
+			if ssid := safeStatusLabel(network.SSID); ssid != "" {
+				value = "SSID " + ssid
+			}
 		}
 		if value != "" {
 			candidate := strings.Join(append(items, value), "  |  ")
@@ -153,10 +160,10 @@ func loginStatusText(fields []string, width int, now time.Time, root fs.FS) stri
 }
 
 // Draw on the event loop. A status line never touches user accounts or mail.
-func addLoginStatus(app *tview.Application, root *tview.Flex, options []any) time.Duration {
+func addLoginStatus(ctx context.Context, app *tview.Application, root *tview.Flex, options []any) dialogRefresh {
 	fields := loginStatusFields(options)
 	if len(fields) == 0 || fields[0] == "none" {
-		return 0
+		return dialogRefresh{}
 	}
 	line := tview.NewTextView().SetTextAlign(tview.AlignRight).SetTextColor(tcell.ColorSilver).SetWrap(false)
 	line.SetBackgroundColor(root.GetBackgroundColor())
@@ -167,17 +174,66 @@ func addLoginStatus(app *tview.Application, root *tview.Flex, options []any) tim
 	lastHeight := -1
 	lastWidth := -1
 	var lastRead time.Time
+	var readNetwork func(context.Context, bool) (NetworkStatus, error)
+	includeSSID := false
+	for _, field := range fields {
+		if field == "network" || field == "ssid" {
+			readNetwork = localNetworkStatus
+		}
+		includeSSID = includeSSID || field == "ssid"
+	}
+	refresh := dialogRefresh{interval: 15 * time.Second, invalidate: func() { lastRead = time.Time{} }}
+	var snapshot NetworkStatus
+	var results chan NetworkStatus
+	var pending bool
+	if readNetwork != nil {
+		for _, option := range options {
+			if provider, ok := option.(NetworkStatusOption); ok && provider.Read != nil {
+				readNetwork = provider.Read
+			}
+		}
+		ctx, refresh.stop = context.WithCancel(ctx)
+		results = make(chan NetworkStatus, 1)
+		refresh.ready = tcell.NewEventKey(tcell.KeyCtrlL, 0, tcell.ModNone)
+		snapshot.Link = "Checking network"
+	}
 	app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		if previous != nil && previous(screen) {
 			return true
 		}
 		w, h := screen.Size()
 		text := ""
+		networkChanged := false
+		select {
+		case snapshot = <-results:
+			pending = false
+			networkChanged = true
+		default:
+		}
 		if h >= 20 && w >= 28 {
 			now := time.Now()
-			if w != lastWidth || lastHeight == 0 || now.Sub(lastRead) >= 15*time.Second {
-				text = loginStatusText(fields, w-2, now, files)
+			refreshDue := now.Sub(lastRead) >= refresh.interval
+			if refreshDue {
 				lastRead = now
+				if readNetwork != nil && !pending {
+					pending = true
+					go func() {
+						status, err := readNetwork(ctx, includeSSID)
+						if err != nil {
+							status = NetworkStatus{Link: "Network unavailable"}
+						}
+						if !includeSSID {
+							status.SSID = ""
+						}
+						results <- status
+						if ctx.Err() == nil {
+							_ = screen.PostEvent(refresh.ready)
+						}
+					}()
+				}
+			}
+			if refreshDue || networkChanged || w != lastWidth || lastHeight == 0 {
+				text = loginStatusText(fields, w-2, now, files, snapshot)
 			} else {
 				text = lastText
 			}
@@ -197,5 +253,5 @@ func addLoginStatus(app *tview.Application, root *tview.Flex, options []any) tim
 		}
 		return false
 	})
-	return 15 * time.Second
+	return refresh
 }
