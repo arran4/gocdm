@@ -123,3 +123,26 @@ func TestLoginStatusConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLoginBriefing(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"greeting session motd", true},
+		{"none", true},
+		{"none motd", false},
+		{"motd motd", false},
+		{"mail", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			cfg, err := ReadConfig(strings.NewReader("loginbriefing=\"" + tc.value + "\"\n"))
+			if (err == nil) != tc.valid {
+				t.Fatalf("config error = %v", err)
+			}
+			if tc.valid && cfg.LoginBriefing != tc.value {
+				t.Fatalf("got %q; want %q", cfg.LoginBriefing, tc.value)
+			}
+		})
+	}
+}
