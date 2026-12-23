@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"golang.org/x/sys/unix"
 
@@ -16,19 +17,27 @@ import (
 	"github.com/arran4/gocdm/dialog"
 )
 
+type memoryBriefingState struct{ ack string }
+
+func (state *memoryBriefingState) read() string              { return state.ack }
+func (state *memoryBriefingState) write(digest string) error { state.ack = digest; return nil }
+func (*memoryBriefingState) close()                          {}
+
 func TestBriefingAcknowledgementFollowsExactMOTD(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("preference writes deliberately unavailable as root")
-	}
-	home := t.TempDir()
-	motd := filepath.Join(home, "motd-fixture")
-	xdg := filepath.Join(home, "xdg-state")
+	t.Parallel()
+	files := fstest.MapFS{}
+	state := &memoryBriefingState{}
 	request := userLaunchRequest{
-		Account:     config.AccountInfo{Username: "fixture", HomeDir: home, UID: os.Geteuid()},
+		Account:     config.AccountInfo{Username: "fixture", HomeDir: "/home/fixture", UID: 1234},
 		Choice:      SessionChoice{Config: &config.Config{LoginBriefing: "motd"}},
-		Environment: []string{"XDG_STATE_HOME=" + xdg},
+		Environment: []string{"XDG_STATE_HOME=/state/fixture"},
 	}
-	state := filepath.Join(xdg, "gocdm", motdStateFile)
+	openState := func(home, xdg string, uid int) (briefingState, error) {
+		if home != "/home/fixture" || xdg != "/state/fixture" || uid != 1234 {
+			t.Fatalf("unexpected state location or identity: %q, %q, %d", home, xdg, uid)
+		}
+		return state, nil
+	}
 	for _, step := range []struct {
 		name, text               string
 		present, dismiss, cancel bool
@@ -41,34 +50,33 @@ func TestBriefingAcknowledgementFollowsExactMOTD(t *testing.T) {
 		{"empty notice omitted", "\t\n", false, false, false},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			if err := os.WriteFile(motd, []byte(step.text), 0600); err != nil {
-				t.Fatal(err)
-			}
+			files["etc/motd"] = &fstest.MapFile{Data: []byte(step.text)}
+			prior := state.ack
 			called := false
-			err := showAuthenticatedBriefing(request, motd, func(lines []string, dismissible bool, _ ...any) (bool, error) {
-				called = true
-				if !dismissible || len(lines) != 1 || !strings.Contains(lines[0], "Notice") {
-					t.Fatalf("unexpected briefing: %q (dismissible=%t)", lines, dismissible)
-				}
-				if step.cancel {
-					return true, dialog.ErrCancelled
-				}
-				return step.dismiss, nil
-			}, io.Discard)
+			err := showAuthenticatedBriefing(request, briefingDependencies{
+				files: files, openState: openState, warnings: io.Discard,
+				show: func(lines []string, dismissible bool, _ ...any) (bool, error) {
+					called = true
+					if !dismissible || len(lines) != 1 || !strings.Contains(lines[0], "Notice") {
+						t.Fatalf("unexpected briefing: %q (dismissible=%t)", lines, dismissible)
+					}
+					if step.cancel {
+						return true, dialog.ErrCancelled
+					}
+					return step.dismiss, nil
+				},
+			})
 			if called != step.present || errors.Is(err, dialog.ErrCancelled) != step.cancel || (err != nil && !step.cancel) {
 				t.Fatalf("shown=%t; err=%v", called, err)
 			}
-			if step.dismiss && !step.cancel {
-				info, err := os.Stat(state)
-				if err != nil || info.Mode().Perm() != 0600 {
-					t.Fatalf("state should be a private file: %v, %v", info, err)
-				}
+			if changed := state.ack != prior; changed != (step.dismiss && !step.cancel) {
+				t.Fatalf("preference changed=%t after dismiss=%t, cancel=%t", changed, step.dismiss, step.cancel)
 			}
 		})
 	}
 }
 
-func TestMOTDStateRejectsSymlink(t *testing.T) {
+func TestMOTDStateOSPermissionsAndSymlink(t *testing.T) {
 	uid := os.Geteuid()
 	if uid == 0 {
 		t.Skip("preference writes deliberately unavailable as root")
@@ -84,6 +92,19 @@ func TestMOTDStateRejectsSymlink(t *testing.T) {
 	}
 	defer unix.Close(fd)
 	p := filepath.Join(home, ".local", "state", "gocdm", motdStateFile)
+	if err := writeMOTDAck(fd, uid, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("mode = %o; want 0600", info.Mode().Perm())
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(target, p); err != nil {
 		t.Fatal(err)
 	}
