@@ -41,7 +41,8 @@ archives:
       - license.txt
       - README.md
       - profile.sh
-      - examples/cdmrc
+      - examples/cdmrc # legacy archive member for existing binary package recipes
+      - examples/gocdmrc
       - src: themes
         dst: themes
     ids:
@@ -76,8 +77,8 @@ nfpms:
         dst: /usr/share/doc/gocdm/license.txt
       - src: profile.sh
         dst: /usr/share/doc/gocdm/profile.sh
-      - src: examples/cdmrc
-        dst: /usr/share/doc/gocdm/cdmrc.example
+      - src: examples/gocdmrc
+        dst: /usr/share/doc/gocdm/gocdmrc.example
       - src: themes/*
         dst: /usr/share/gocdm/themes/
     ids:

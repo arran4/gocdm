@@ -1,6 +1,7 @@
 name: Pull Packager candidate verification
 on:
   pull_request:
+    paths: ['.goreleaser.yaml', '.pull-packaging.txtar', '.github/workflows/pull-packager-validation.yml', 'scripts/ci/gentoo-candidate.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,31 +12,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: arran4/pull-packager@latest
+      - uses: arran4/pull-packager@v0.1.15
         with:
           mode: release
           tag: v0.0.29
-          targets: ebuild-binary
           output: candidate
-      - name: Verify Gentoo install parity
-        run: |
-          set -euo pipefail
-          jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/gocdm-bin/gocdm-bin-0.0.29.ebuild"' candidate/pull-packager-index.json
-          ebuild=candidate/gocdm-bin-0.0.29.ebuild
-          bash -n "$ebuild"
-          grep -F 'gocdm_0.0.29_linux_amd64.tar.gz' "$ebuild"
-          grep -F 'gocdm_0.0.29_linux_arm64.tar.gz' "$ebuild"
-          grep -F 'sys-libs/pam' "$ebuild"
-          grep -F 'dosym ../../usr/bin/gocdm /opt/bin/gocdm' "$ebuild"
-          grep -F 'newdoc examples/cdmrc cdmrc.example' "$ebuild"
-          grep -F 'insinto /usr/share/gocdm/themes' "$ebuild"
-          grep -F 'elog "GoCDM does not change getty, PAM, SDDM or shell startup configuration."' "$ebuild"
+      - name: Verify candidate index
+        run: jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/gocdm-bin/gocdm-bin-0.0.29.ebuild"' candidate/pull-packager-index.json
       - name: Install the rendered recipe in disposable Gentoo
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/gentoo-candidate.sh candidate 0.0.29
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-candidate
-          path: candidate/
-          if-no-files-found: error

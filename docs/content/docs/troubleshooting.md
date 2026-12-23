@@ -34,7 +34,7 @@ registration of a future getty login.
 
 ```sh
 gocdm doctor
-gocdm doctor --mode=login --config /etc/cdmrc
+gocdm doctor --mode=login --config /etc/gocdmrc
 gocdm doctor --mode=login --pam-service=login --json
 gocdm doctor --mode=login 2>&1 | wl-copy
 ```

@@ -60,10 +60,12 @@ for a headless check. See [troubleshooting](../troubleshooting/).
 
 From the source checkout, `sudo make install` installs the PAM binary plus README,
 profile example, license, sample config and themes under `/usr/local`. The example config is installed as
-`/usr/local/share/doc/gocdm/cdmrc.example`. Use
+`/usr/local/share/doc/gocdm/gocdmrc.example`. Use
 `make install DESTDIR=/some/staging/root` to inspect a staged installation first.
 Nothing enables a login service or overwrites an existing user config.
 
-The system configuration path is `/etc/cdmrc`; user configuration is optional.
+Release archives also retain `examples/cdmrc` for compatibility with older Gentoo binary recipes; use `examples/gocdmrc` for GoCDM-specific options.
+
+The system configuration path is `/etc/gocdmrc` (falling back to `/etc/cdmrc` when missing); user configuration is optional.
 See [configuration](../configuration/) before installing a system config.
 For release assets and Gentoo, see [upgrades and packages](../upgrading/).

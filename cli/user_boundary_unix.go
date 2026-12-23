@@ -179,8 +179,8 @@ func runAuthenticatedProgram(ctx context.Context, request userLaunchRequest, str
 
 func userConfig(home string, fallback *config.Config) (*config.Config, error) {
 	files := regularConfigFiles{}
-	for _, relative := range []string{".cdmrc", ".config/cdm/cdmrc"} {
-		file, err := files.Open(filepath.Join(home, relative))
+	for _, path := range config.UserConfigPaths(home, "") {
+		file, err := files.Open(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

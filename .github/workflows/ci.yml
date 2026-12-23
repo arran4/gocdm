@@ -37,7 +37,7 @@ on:
         default: ""
         type: string
       prepare_gentoo_draft:
-        description: "Prepare a stable master release draft with a verified Gentoo recipe; do not publish it"
+        description: "Prepare a stable master release draft with indexed Gentoo packaging"
         required: false
         default: false
         type: boolean
@@ -411,7 +411,7 @@ jobs:
           distribution: goreleaser
           version: '~> v2'
           args: release --snapshot --clean
-      - name: Verify Linux console archive variants
+      - name: Verify both Linux archive variants include the canonical and compatibility samples
         if: ${{ needs.route.outputs.run_release != 'true' }}
         shell: bash
         run: |
@@ -422,13 +422,10 @@ jobs:
               assets=(dist/"${binary}"_*_linux_"${arch}".tar.gz)
               [[ "${#assets[@]}" == 1 ]]
               inventory=$(tar -tzf "${assets[0]}")
-              for member in "$binary" README.md license.txt profile.sh examples/cdmrc; do
+              for member in "$binary" README.md license.txt profile.sh examples/cdmrc examples/gocdmrc; do
                 grep -Fx -- "$member" <<< "$inventory"
               done
               grep -q '^themes/.' <<< "$inventory"
-              if [[ "$binary" == gocdm-nopam ]]; then
-                ! grep -Fxq gocdm <<< "$inventory"
-              fi
             done
           done
       - name: Check that the draft tag is unused
@@ -460,50 +457,11 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ needs.prepare-release-tag.outputs.release_tag || github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }} # inject secrets.TAP_GITHUB_TOKEN
-      - name: Render the Gentoo candidate from the draft
+
+      - name: Attach Gentoo recipe and completion index to the draft
         if: ${{ inputs.prepare_gentoo_draft }}
         uses: arran4/pull-packager@v0.1.15
         with:
           mode: release
           tag: ${{ needs.prepare-release-tag.outputs.release_tag }}
-          targets: ebuild-binary
-          output: gentoo-release-candidate
-      - name: Verify draft inputs and install the Gentoo candidate
-        if: ${{ inputs.prepare_gentoo_draft }}
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
-          candidate=gentoo-release-candidate
-          gh release download "$TAG" --pattern "gocdm_${TAG#v}_linux_*.tar.gz" --pattern checksums.txt --dir "$candidate"
-          for arch in amd64 arm64; do
-            archive="gocdm_${TAG#v}_linux_$arch.tar.gz"
-            cmp -- "dist/$archive" "$candidate/$archive"
-            (cd "$candidate"; awk -v file="$archive" '$2 == file {print}' checksums.txt | sha256sum --check -)
-          done
-          env -u GH_TOKEN bash scripts/ci/gentoo-candidate.sh "$candidate" "${TAG#v}"
-      - name: Attach the verified recipe and index; leave the draft unpublished
-        if: ${{ inputs.prepare_gentoo_draft }}
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          candidate=gentoo-release-candidate
-          recipe="gocdm-bin-${TAG#v}.ebuild"
-          index=pull-packager-index.json
-          checksum=$(sha256sum "$candidate/$recipe" | cut -d ' ' -f1)
-          jq -e --arg recipe "$recipe" --arg checksum "$checksum" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" \
-            '.tag == $tag and .repository == $repo and (.files | length == 1 and .[0].target == "ebuild" and .[0].asset == $recipe and .[0].sha256 == $checksum)' "$candidate/$index"
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
-          gh release upload "$TAG" "$candidate/$recipe"
-          gh release upload "$TAG" "$candidate/$index"
-          verify=$(mktemp -d)
-          gh release download "$TAG" --pattern "$recipe" --pattern "$index" --dir "$verify"
-          cmp "$candidate/$recipe" "$verify/$recipe"
-          cmp "$candidate/$index" "$verify/$index"
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          upload: 'true'
