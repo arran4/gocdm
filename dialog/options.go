@@ -44,7 +44,7 @@ func newDialog(theme string, opts []any) (*tview.Application, *DialogRC, context
 				return nil, nil, nil, fmt.Errorf("nil dialog context")
 			}
 			ctx = opt.Context
-		case DiagnosticsOption, LoginStatusOption:
+		case DiagnosticsOption, LoginStatusOption, NetworkStatusOption:
 			// Consumed by the dialog that presents the report.
 		case ThemeOption:
 			rc, themeSupplied = opt.Theme, true

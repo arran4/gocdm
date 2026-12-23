@@ -1,0 +1,4 @@
+Connected to 00:11:22:33:44:55 (on wlan0)
+    SSID: Conference [guest]
+    freq: 2437
+    signal: -42 dBm

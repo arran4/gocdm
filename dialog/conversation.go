@@ -100,7 +100,7 @@ func (conversation *Conversation) show(prompt *auth.Prompt, notices []auth.Notic
 	})
 	diagnostics := findDiagnostics(conversation.options)
 	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil, diagnostics)
-	refresh := addLoginStatus(app, root, conversation.options)
+	refresh := addLoginStatus(ctx, app, root, conversation.options)
 	if err := runDialog(app, diagnostics.bind(app, root, theme), ctx, refresh); err != nil {
 		if field != nil {
 			field.SetText("")

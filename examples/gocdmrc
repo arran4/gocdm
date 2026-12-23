@@ -6,9 +6,10 @@ locktty=no
 startxlog="/dev/null"
 serverargs=("-nolisten" "tcp")
 
-# Optional machine state on the TUI login: clock, os, uptime, battery; use none to hide.
+# Optional machine state on the TUI login: clock, os, uptime, battery, network; use none to hide.
 # loginstatus="clock os battery"
-# Optional: loginstatus="clock os uptime battery"
+# Optional: loginstatus="clock os uptime battery network"
+# To display the current Wi-Fi network name as well, add ssid (optional iw).
 
 # Optional post-authentication briefing (default: none).
 # loginbriefing="greeting session motd"

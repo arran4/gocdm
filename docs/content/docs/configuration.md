@@ -91,17 +91,27 @@ percentage by default. A machine without a readable system battery omits that
 field. Set the fields in display order in the trusted system configuration:
 
 ```sh
-loginstatus="clock os uptime battery"
-# Uptime is optional and omitted if /proc/uptime is unavailable.
+loginstatus="clock os uptime battery network"
+# Add ssid only if the current Wi-Fi network name should be visible before login.
 # Or hide the panel:
 # loginstatus=none
 ```
 
-The supported fields are `clock`, `os`, and `battery`; a blank value
-uses the default. Narrow screens drop fields that do not fit in display order.
+The supported fields are `clock`, `os`, `uptime`, `battery`, `network`, and
+`ssid`; a blank value uses the default. Uptime and battery are omitted when
+unavailable. Narrow screens drop fields that do not fit in display order.
 Short screens hide the line to leave room for the login controls. Values are
 read from the local clock, OS metadata and system power-supply data; GoCDM
 does not run configuration-provided commands.
+
+`network` is optional and shows local link state, not internet reachability:
+connected/disconnected Wi-Fi, signal strength in dBm when the driver reports it,
+wired connections, or no available link. On Linux it uses system network
+metadata without requiring NetworkManager or another connection manager. `ssid`
+is a separate opt-in and displays only the currently associated Wi-Fi name when
+the optional `iw` utility is installed and can read it; it never reads saved
+networks or credentials. Unavailable Wi-Fi or metadata is handled without
+interrupting login. Network status is refreshed every 15 seconds and on Ctrl+L.
 
 If an asynchronous system message overwrites the interface, press **Ctrl+L**
 for a full redraw without clearing the current field, changing the selection or

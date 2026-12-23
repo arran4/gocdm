@@ -109,6 +109,7 @@ func TestLoginStatusConfiguration(t *testing.T) {
 	}{
 		{`loginstatus="os clock"`, "os clock", false},
 		{`loginstatus="clock os uptime battery"`, "clock os uptime battery", false},
+		{`loginstatus="network clock ssid"`, "network clock ssid", false},
 		{"loginstatus=none", "none", false},
 		{"loginstatus=mail", "", true},
 		{`loginstatus="none battery"`, "", true},
