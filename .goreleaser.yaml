@@ -37,7 +37,7 @@ builds:
     ldflags: *common-ldflags
 archives:
   - id: gocdm
-    files:
+    files: &archive-data
       - license.txt
       - README.md
       - profile.sh
@@ -47,6 +47,13 @@ archives:
         dst: themes
     ids:
       - gocdm
+    formats:
+      - tar.gz
+  - id: gocdm-nopam
+    name_template: 'gocdm-nopam_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    files: *archive-data
+    ids:
+      - gocdm-nopam
     formats:
       - tar.gz
 nfpms:

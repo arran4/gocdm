@@ -1,0 +1,25 @@
+name: Pull Packager candidate verification
+on:
+  pull_request:
+    paths: ['.goreleaser.yaml', '.pull-packaging.txtar', '.github/workflows/pull-packager-validation.yml', 'scripts/ci/gentoo-candidate.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: arran4/pull-packager@v0.1.15
+        with:
+          mode: release
+          tag: v0.0.29
+          output: candidate
+      - name: Verify candidate index
+        run: jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/gocdm-bin/gocdm-bin-0.0.29.ebuild"' candidate/pull-packager-index.json
+      - name: Install the rendered recipe in disposable Gentoo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/gentoo-candidate.sh candidate 0.0.29
