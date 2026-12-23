@@ -11,7 +11,10 @@ import (
 )
 
 // SystemConfigPath is the immutable system-wide fallback configuration path.
-const SystemConfigPath = "/etc/cdmrc"
+const SystemConfigPath = "/etc/gocdmrc"
+
+// LegacySystemConfigPath is consulted only if the canonical file is missing.
+const LegacySystemConfigPath = "/etc/cdmrc"
 
 type Config struct {
 	DialogRC           string

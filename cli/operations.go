@@ -54,7 +54,7 @@ type SessionChoice struct {
 func loadInvocationConfig(request Selection, mode OperatingMode) (*config.Config, error) {
 	if mode == ModeGettyLogin {
 		if os.Geteuid() == 0 {
-			return config.NewLoader(config.ConfigPaths{System: config.SystemConfigPath}, trustedConfigFiles{}).LoadSystem(request.ConfigPath)
+			return config.NewLoader(config.ConfigPaths{System: config.SystemConfigPath, LegacySystem: config.LegacySystemConfigPath}, trustedConfigFiles{}).LoadSystem(request.ConfigPath)
 		}
 		return config.LoadSystemConfig(request.ConfigPath)
 	}
