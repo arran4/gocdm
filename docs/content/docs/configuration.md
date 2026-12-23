@@ -4,19 +4,25 @@ weight: 40
 ---
 # Configure sessions and appearance
 
-GoCDM parses `cdmrc` data itself; it does not source it as a shell program.
+GoCDM parses `gocdmrc` data itself; it does not source it as a shell program.
 An explicit `-config PATH` or positional `RCFILE` takes precedence. Supplying both
 nonempty forms is an error. Otherwise ordinary user mode searches:
 
-1. `$HOME/.cdmrc`
-2. `$XDG_CONFIG_HOME/cdm/cdmrc`, or `$HOME/.config/cdm/cdmrc` when XDG_CONFIG_HOME is unset
-3. `/etc/cdmrc`
+1. `$HOME/.gocdmrc`
+2. `$XDG_CONFIG_HOME/gocdm/gocdmrc` (or `$HOME/.config/gocdm/gocdmrc`)
+3. Legacy `$HOME/.cdmrc`
+4. Legacy `$XDG_CONFIG_HOME/cdm/cdmrc` (or `$HOME/.config/cdm/cdmrc`)
+5. `/etc/gocdmrc`, or legacy `/etc/cdmrc` if the new file is missing
 
-In direct getty mode, pre-login settings come from the explicit file or `/etc/cdmrc`.
+An explicit `--config` file bypasses discovery. An unreadable or invalid existing
+configuration reports an error; it does not silently fall back. Existing files
+are not renamed or overwritten.
+
+In direct getty mode, pre-login settings come from the explicit file or the trusted system paths above.
 User settings are loaded after authentication under the canonical account's
 credentials. Relative user theme paths are resolved against that account's home.
 If there is no config, built-in defaults and installed-session discovery apply.
-The program does not require `/etc/gocdm` and does not create `/etc/cdmrc` automatically.
+The program does not require `/etc/gocdm` and does not create either system file automatically.
 
 ## Choose explicit sessions
 
@@ -82,7 +88,7 @@ Treat even redacted diagnostics as potentially personal before sharing them.
 For the graphical-in-the-terminal PAM login, the bottom-right status line
 shows the local clock and time zone, distribution name and system battery
 percentage by default. A machine without a readable system battery omits that
-field. Set the fields in display order in the trusted system `cdmrc`:
+field. Set the fields in display order in the trusted system configuration:
 
 ```sh
 loginstatus="clock os"
@@ -111,7 +117,7 @@ belong in the authenticated PAM/session policy, not the pre-login display.
 
 ### Optional post-authentication briefing
 
-Set `loginbriefing="greeting session motd"` in `/etc/cdmrc` or the
+Set `loginbriefing="greeting session motd"` in `/etc/gocdmrc` or the
 authenticated user's GoCDM configuration. Omit unwanted sections, or use
 `loginbriefing=none` (the default) to skip the briefing. The screen is shown
 only for authenticated non-root direct console logins, after PAM/session setup

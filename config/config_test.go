@@ -146,3 +146,39 @@ func TestParseLoginBriefing(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalConfigAndLegacyFallback(t *testing.T) {
+	paths := ConfigPaths{Home: "home", XDGConfigHome: "xdg", System: "etc/gocdmrc", LegacySystem: "etc/cdmrc"}
+	for _, tc := range []struct {
+		name     string
+		files    fstest.MapFS
+		explicit string
+		system   bool
+		want     int
+		bad      bool
+	}{
+		{"canonical dotfile wins", fstest.MapFS{"home/.gocdmrc": {Data: []byte("countfrom=4")}, "home/.cdmrc": {Data: []byte("countfrom=9")}}, "", false, 4, false},
+		{"canonical XDG wins before old dotfile", fstest.MapFS{"xdg/gocdm/gocdmrc": {Data: []byte("countfrom=4")}, "home/.cdmrc": {Data: []byte("countfrom=9")}}, "", false, 4, false},
+		{"legacy user wins before system", fstest.MapFS{"home/.cdmrc": {Data: []byte("countfrom=9")}, "etc/gocdmrc": {Data: []byte("countfrom=2")}}, "", false, 9, false},
+		{"system mode ignores user and prefers canonical", fstest.MapFS{"home/.gocdmrc": {Data: []byte("countfrom=4")}, "etc/gocdmrc": {Data: []byte("countfrom=2")}, "etc/cdmrc": {Data: []byte("countfrom=1")}}, "", true, 2, false},
+		{"system mode falls back if missing", fstest.MapFS{"etc/cdmrc": {Data: []byte("countfrom=1")}}, "", true, 1, false},
+		{"malformed canonical never falls back", fstest.MapFS{"etc/gocdmrc": {Data: []byte("loginstatus=mail")}, "etc/cdmrc": {Data: []byte("countfrom=1")}}, "", true, 0, true},
+		{"explicit overrides both", fstest.MapFS{"explicit": {Data: []byte("countfrom=7")}, "etc/gocdmrc": {Data: []byte("countfrom=2")}}, "explicit", true, 7, false},
+		{"missing explicit never falls back", fstest.MapFS{"etc/gocdmrc": {Data: []byte("countfrom=2")}}, "absent", true, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := NewLoader(paths, tc.files)
+			load := loader.Load
+			if tc.system {
+				load = loader.LoadSystem
+			}
+			cfg, err := load(tc.explicit)
+			if (err != nil) != tc.bad {
+				t.Fatalf("error = %v; want error %t", err, tc.bad)
+			}
+			if !tc.bad && cfg.CountFrom != tc.want {
+				t.Fatalf("countfrom = %d; want %d", cfg.CountFrom, tc.want)
+			}
+		})
+	}
+}

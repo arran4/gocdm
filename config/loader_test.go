@@ -45,7 +45,7 @@ func TestLoaderDoesNotHideSourceFailures(t *testing.T) {
 					t.Fatalf("lost cause %v: %v", want, err)
 				}
 			}
-			if !strings.Contains(err.Error(), ".cdmrc") {
+			if !strings.Contains(err.Error(), ".gocdmrc") {
 				t.Fatalf("missing source context: %v", err)
 			}
 		})

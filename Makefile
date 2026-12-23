@@ -22,5 +22,5 @@ install-nopam: build-nopam install-data
 install-data:
 	install -d "$(DESTDIR)$(DOCDIR)" "$(DESTDIR)$(DATADIR)/themes"
 	install -m 0644 README.md license.txt profile.sh "$(DESTDIR)$(DOCDIR)/"
-	install -m 0644 examples/cdmrc "$(DESTDIR)$(DOCDIR)/cdmrc.example"
+	install -m 0644 examples/gocdmrc "$(DESTDIR)$(DOCDIR)/gocdmrc.example"
 	install -m 0644 themes/* "$(DESTDIR)$(DATADIR)/themes/"

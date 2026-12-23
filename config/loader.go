@@ -13,7 +13,7 @@ import (
 // ConfigPaths is a snapshot of configuration discovery inputs. Empty paths
 // disable their corresponding optional source.
 type ConfigPaths struct {
-	Home, XDGConfigHome, System string
+	Home, XDGConfigHome, System, LegacySystem string
 }
 
 // Loader owns discovery paths and a read-only filesystem for one invocation.
@@ -38,28 +38,42 @@ func NewLoader(paths ConfigPaths, files fs.FS) *Loader {
 
 func defaultLoader() *Loader {
 	home, _ := os.UserHomeDir()
-	return NewLoader(ConfigPaths{Home: home, XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"), System: SystemConfigPath}, nil)
+	return NewLoader(ConfigPaths{Home: home, XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"), System: SystemConfigPath, LegacySystem: LegacySystemConfigPath}, nil)
 }
 
-func (loader *Loader) userPaths(home, xdg string) []string {
+// UserConfigPaths keeps both canonical user locations ahead of legacy ones.
+func UserConfigPaths(home, xdg string) []string {
+	if xdg == "" && home != "" {
+		xdg = filepath.Join(home, ".config")
+	}
 	var paths []string
 	if home != "" {
-		paths = append(paths, filepath.ToSlash(filepath.Join(home, ".cdmrc")))
-		if xdg == "" {
-			xdg = filepath.Join(home, ".config")
-		}
+		paths = append(paths, filepath.Join(home, ".gocdmrc"))
 	}
 	if xdg != "" {
-		paths = append(paths, filepath.ToSlash(filepath.Join(xdg, "cdm", "cdmrc")))
+		paths = append(paths, filepath.Join(xdg, "gocdm", "gocdmrc"))
+	}
+	if home != "" {
+		paths = append(paths, filepath.Join(home, ".cdmrc"))
+	}
+	if xdg != "" {
+		paths = append(paths, filepath.Join(xdg, "cdm", "cdmrc"))
+	}
+	for i := range paths {
+		paths[i] = filepath.ToSlash(paths[i])
 	}
 	return paths
+}
+
+func (loader *Loader) systemPaths() []string {
+	return []string{loader.paths.System, loader.paths.LegacySystem}
 }
 
 // DiscoverConfigPath preserves the legacy path-only helper. LoadConfig returns
 // actionable discovery errors; callers needing diagnostics should use it.
 func DiscoverConfigPath() string {
 	loader := defaultLoader()
-	paths := append(loader.userPaths(loader.paths.Home, loader.paths.XDGConfigHome), loader.paths.System)
+	paths := append(UserConfigPaths(loader.paths.Home, loader.paths.XDGConfigHome), loader.systemPaths()...)
 	for _, path := range paths {
 		if path == "" {
 			continue
@@ -79,7 +93,7 @@ func (loader *Loader) Load(path string) (*Config, error) {
 	if path != "" {
 		return loader.read(path)
 	}
-	paths := append(loader.userPaths(loader.paths.Home, loader.paths.XDGConfigHome), loader.paths.System)
+	paths := append(UserConfigPaths(loader.paths.Home, loader.paths.XDGConfigHome), loader.systemPaths()...)
 	return loader.first(paths)
 }
 
@@ -90,7 +104,7 @@ func (loader *Loader) LoadSystem(path string) (*Config, error) {
 	if path != "" {
 		return loader.read(path)
 	}
-	return loader.first([]string{loader.paths.System})
+	return loader.first(loader.systemPaths())
 }
 
 func (loader *Loader) first(paths []string) (*Config, error) {
@@ -160,7 +174,7 @@ func (loader *Loader) LoadForUser(path, home string, uid int, privileged bool) (
 	}
 	if home != "" && ValidateHomeDir(home) == nil {
 		if privileged {
-			for _, relative := range []string{".cdmrc", filepath.Join(".config", "cdm", "cdmrc")} {
+			for _, relative := range UserConfigPaths(".", ".config") {
 				data, err := SafeReadUserFile(home, relative, uid, false)
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
@@ -171,7 +185,7 @@ func (loader *Loader) LoadForUser(path, home string, uid int, privileged bool) (
 				return ReadConfig(bytes.NewReader(data))
 			}
 		} else {
-			paths := append(loader.userPaths(home, loader.paths.XDGConfigHome), loader.paths.System)
+			paths := append(UserConfigPaths(home, loader.paths.XDGConfigHome), loader.systemPaths()...)
 			return loader.first(paths)
 		}
 	}
