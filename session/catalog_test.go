@@ -6,11 +6,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/arran4/gocdm/internal/commandline"
 )
@@ -20,30 +20,28 @@ var catalogFiles embed.FS
 
 func catalogDiscoverer(t *testing.T) (*Discoverer, string) {
 	t.Helper()
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	user := filepath.Join(home, ".local", "share", "xsessions")
-	system := filepath.Join(root, "system")
-	for _, source := range []struct{ fixture, target string }{{"user", user}, {"system", system}} {
-		if err := os.MkdirAll(source.target, 0700); err != nil {
-			t.Fatal(err)
-		}
-		entries, err := catalogFiles.ReadDir("testdata/catalog/" + source.fixture)
+	const home, system = "home", "system"
+	files := fstest.MapFS{}
+	for _, source := range []struct{ fixture, target string }{
+		{"user", "home/.local/share/xsessions"},
+		{"system", system},
+	} {
+		base := "testdata/catalog/" + source.fixture
+		entries, err := catalogFiles.ReadDir(base)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, entry := range entries {
-			data, err := catalogFiles.ReadFile("testdata/catalog/" + source.fixture + "/" + entry.Name())
+			content, err := catalogFiles.ReadFile(base + "/" + entry.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(source.target, entry.Name()), data, 0600); err != nil {
-				t.Fatal(err)
-			}
+			files[source.target+"/"+entry.Name()] = &fstest.MapFile{Data: content}
 		}
 	}
 	discoverer := NewDiscoverer()
 	discoverer.X11Dir, discoverer.XSessionsDir, discoverer.WaylandDir, discoverer.ShellsFile = "", system, "", ""
+	discoverer.Files = files
 	discoverer.ExecLookPath = func(path string) (string, error) { return path, nil }
 	return discoverer, home
 }
@@ -55,7 +53,7 @@ func TestDiscoveryPrecedenceAndRepeatableTies(t *testing.T) {
 	discoverer.Notices = &notices
 	var previous []Session
 	for attempt := 0; attempt < 10; attempt++ {
-		sessions, err := discoverer.Discover(home)
+		sessions, err := discoverer.discover(home, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,18 +83,18 @@ func TestDiscoveryFailuresRemainActionable(t *testing.T) {
 	discoverer, home := catalogDiscoverer(t)
 	failure := errors.New("notice unavailable")
 	discoverer.Notices = discoveryFailureWriter{failure}
-	if _, err := discoverer.Discover(home); !errors.Is(err, failure) {
+	if _, err := discoverer.discover(home, false); !errors.Is(err, failure) {
 		t.Fatalf("writer failure lost: %v", err)
 	}
 	discoverer.Notices = io.Discard
 	discoverer.XSessionsDir = filepath.Join(discoverer.XSessionsDir, "a.desktop")
-	if _, err := discoverer.Discover(""); err == nil || !strings.Contains(err.Error(), "session source") {
+	if _, err := discoverer.discover("", false); err == nil || !strings.Contains(err.Error(), "session source") {
 		t.Fatalf("non-directory source suppressed: %v", err)
 	}
 	discoverer.XSessionsDir = ""
 	discoverer.ShellsFile = "synthetic-shells"
 	discoverer.OpenShells = func(string) (io.ReadCloser, error) { return io.NopCloser(discoveryFailureReader{fs.ErrNotExist}), nil }
-	if _, err := discoverer.Discover(""); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "discover shells") {
+	if _, err := discoverer.discover("", false); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "discover shells") {
 		t.Fatalf("read failure mistaken for optional absence: %v", err)
 	}
 	_, err := discoverer.parseDesktopReader(discoveryFailureReader{fs.ErrPermission}, "synthetic.desktop", X11)
