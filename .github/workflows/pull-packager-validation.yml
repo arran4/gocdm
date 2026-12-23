@@ -30,6 +30,10 @@ jobs:
           grep -F 'newdoc examples/cdmrc cdmrc.example' "$ebuild"
           grep -F 'insinto /usr/share/gocdm/themes' "$ebuild"
           grep -F 'elog "GoCDM does not change getty, PAM, SDDM or shell startup configuration."' "$ebuild"
+      - name: Install the rendered recipe in disposable Gentoo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/gentoo-candidate.sh candidate 0.0.29
       - uses: actions/upload-artifact@v4
         with:
           name: package-candidate
