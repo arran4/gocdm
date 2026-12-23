@@ -9,6 +9,17 @@
     }
   }
 }
+-- arch-config.json --
+{
+  "id": "gocdm-bin",
+  "description": "Terminal-based Linux session selector and PAM-aware login manager",
+  "binary": "gocdm",
+  "archive-id": "gocdm",
+  "platform-assets": {
+    "linux/x86_64": "gocdm_*_linux_amd64.tar.gz",
+    "linux/aarch64": "gocdm_*_linux_arm64.tar.gz"
+  }
+}
 -- ebuild-binary/ebuild.tmpl --
 # SPDX-License-Identifier: MIT
 EAPI=8
@@ -65,4 +76,32 @@ pkg_postinst() {
 	elog "GoCDM does not enable getty or change PAM or SDDM settings."
 	elog "For package-managed systemd login, see app-misc/gocdm-getty-config."
 	elog "Configuration, integration and recovery: https://arran4.github.io/gocdm/docs/"
+}
+-- arch-binary.tmpl --
+pkgname={{shellQuote .Target.ID}}
+pkgver={{shellQuote .Version}}
+pkgrel=1
+pkgdesc={{shellQuote .Description}}
+arch=({{range .Assets}}{{if eq .Arch "intel"}}'x86_64'{{else}}'aarch64'{{end}} {{end}})
+url={{shellQuote .Homepage}}
+license=('GPL-2.0-only')
+depends=('glibc' 'pam')
+provides=('gocdm')
+conflicts=('gocdm' 'gocdm-nopam')
+options=('!strip' '!debug')
+{{range .Assets}}{{if eq .Arch "intel"}}source_x86_64{{else}}source_aarch64{{end}}=({{shellQuote .URL}})
+{{if eq .Arch "intel"}}sha256sums_x86_64{{else}}sha256sums_aarch64{{end}}=({{shellQuote .SHA256}})
+{{end}}
+package() {
+  install -Dm755 "$srcdir/gocdm" "$pkgdir/usr/bin/gocdm"
+  install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/gocdm/README.md"
+  install -Dm644 "$srcdir/license.txt" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/profile.sh" "$pkgdir/usr/share/doc/gocdm/profile.sh"
+  if [[ -f "$srcdir/examples/gocdmrc" ]]; then
+    install -Dm644 "$srcdir/examples/gocdmrc" "$pkgdir/usr/share/doc/gocdm/gocdmrc.example"
+  else
+    install -Dm644 "$srcdir/examples/cdmrc" "$pkgdir/usr/share/doc/gocdm/cdmrc.example"
+  fi
+  install -d "$pkgdir/usr/share/gocdm/themes"
+  install -m644 "$srcdir"/themes/* "$pkgdir/usr/share/gocdm/themes/"
 }

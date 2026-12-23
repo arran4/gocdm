@@ -18,8 +18,25 @@ jobs:
           tag: v0.0.29
           output: candidate
       - name: Verify candidate index
-        run: jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/gocdm-bin/gocdm-bin-0.0.29.ebuild"' candidate/pull-packager-index.json
+        run: |
+          jq -e '[.files[].target] | sort == ["arch", "ebuild"]' candidate/pull-packager-index.json
+          bash -n candidate/gocdm-bin-PKGBUILD
+          bash -n candidate/gocdm-bin-0.0.29.ebuild
       - name: Install the rendered recipe in disposable Gentoo
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/gentoo-candidate.sh candidate 0.0.29
+      - name: Stage Arch candidate for shared native checks
+        run: |
+          install -Dm644 candidate/gocdm-bin-PKGBUILD "$RUNNER_TEMP/arch-candidate/packages/gocdm-bin/PKGBUILD"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/arch-candidate/
+          if-no-files-found: error
+          retention-days: 1
+  arch:
+    needs: candidate
+    uses: arran4/arch-packages/.github/workflows/verify.yml@89dad340500135877653a722a7b47761679b9f4a
+    with:
+      candidate: true
