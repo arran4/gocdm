@@ -218,7 +218,7 @@ func writeMOTDAck(dir, uid int, digest string) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Unlinkat(dir, name, 0)
+	defer func() { _ = unix.Unlinkat(dir, name, 0) }()
 	file := os.NewFile(uintptr(fd), name)
 	_, writeErr := io.WriteString(file, digest)
 	closeErr := file.Close()
