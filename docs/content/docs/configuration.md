@@ -91,7 +91,8 @@ percentage by default. A machine without a readable system battery omits that
 field. Set the fields in display order in the trusted system configuration:
 
 ```sh
-loginstatus="clock os"
+loginstatus="clock os uptime battery"
+# Uptime is optional and omitted if /proc/uptime is unavailable.
 # Or hide the panel:
 # loginstatus=none
 ```

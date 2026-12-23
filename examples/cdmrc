@@ -1,0 +1,7 @@
+# Legacy CDM-compatible sample kept for existing binary package consumers.
+# For GoCDM-specific settings, see the preferred examples/gocdmrc.
+countfrom=0
+xtty=keep
+locktty=no
+startxlog="/dev/null"
+serverargs=("-nolisten" "tcp")

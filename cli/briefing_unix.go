@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,44 @@ import (
 
 const maxMOTD = 64 << 10
 const motdStateFile = "motd.sha256"
+
+type briefingState interface {
+	read() string
+	write(string) error
+	close()
+}
+
+type briefingDependencies struct {
+	files     fs.FS
+	openState func(home, xdg string, uid int) (briefingState, error)
+	show      func([]string, bool, ...any) (bool, error)
+	warnings  io.Writer
+}
+
+type hostBriefingFiles struct{}
+
+func (hostBriefingFiles) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, fs.ErrInvalid
+	}
+	return (regularConfigFiles{}).Open(filepath.Join("/", name))
+}
+
+type diskBriefingState struct{ fd, uid int }
+
+func (state diskBriefingState) read() string { return readMOTDAck(state.fd, state.uid) }
+func (state diskBriefingState) write(digest string) error {
+	return writeMOTDAck(state.fd, state.uid, digest)
+}
+func (state diskBriefingState) close() { _ = unix.Close(state.fd) }
+
+func openDiskBriefingState(home, xdg string, uid int) (briefingState, error) {
+	fd, err := openBriefingStateDir(home, xdg, uid)
+	if err != nil {
+		return nil, err
+	}
+	return diskBriefingState{fd: fd, uid: uid}, nil
+}
 
 func runLoginBriefing(request userLaunchRequest) error {
 	account := request.Account
@@ -37,17 +76,19 @@ func runLoginBriefing(request userLaunchRequest) error {
 	if err := os.Setenv("TERM", term); err != nil {
 		return err
 	}
-	return showAuthenticatedBriefing(request, "/etc/motd", dialog.ShowLoginBriefing, os.Stderr)
+	return showAuthenticatedBriefing(request, briefingDependencies{
+		files: hostBriefingFiles{}, openState: openDiskBriefingState, show: dialog.ShowLoginBriefing, warnings: os.Stderr,
+	})
 }
 
-func showAuthenticatedBriefing(request userLaunchRequest, motdFile string, show func([]string, bool, ...any) (bool, error), warnings io.Writer) error {
+func showAuthenticatedBriefing(request userLaunchRequest, deps briefingDependencies) error {
 	cfg := request.Choice.Config
 	var lines []string
+	var state briefingState
 	digest := ""
-	stateFD := -1
 	defer func() {
-		if stateFD >= 0 {
-			unix.Close(stateFD)
+		if state != nil {
+			state.close()
 		}
 	}()
 	for _, field := range strings.Fields(cfg.LoginBriefing) {
@@ -61,7 +102,7 @@ func showAuthenticatedBriefing(request userLaunchRequest, motdFile string, show 
 				lines = append(lines, "Selected session: "+name)
 			}
 		case "motd":
-			raw := readBriefingMOTD(motdFile)
+			raw := readBriefingMOTD(deps.files)
 			if raw == nil {
 				continue
 			}
@@ -81,8 +122,8 @@ func showAuthenticatedBriefing(request userLaunchRequest, motdFile string, show 
 			sum := sha256.Sum256(raw)
 			digest = hex.EncodeToString(sum[:])
 			env := config.EnvSliceToMap(request.Environment)
-			stateFD, _ = openBriefingStateDir(request.Account.HomeDir, env["XDG_STATE_HOME"], request.Account.UID)
-			if stateFD >= 0 && readMOTDAck(stateFD, request.Account.UID) == digest {
+			state, _ = deps.openState(request.Account.HomeDir, env["XDG_STATE_HOME"], request.Account.UID)
+			if state != nil && state.read() == digest {
 				digest = ""
 				continue
 			}
@@ -92,20 +133,20 @@ func showAuthenticatedBriefing(request userLaunchRequest, motdFile string, show 
 	if len(lines) == 0 {
 		return nil
 	}
-	dismiss, err := show(lines, digest != "" && stateFD >= 0)
+	dismiss, err := deps.show(lines, digest != "" && state != nil)
 	if err != nil {
 		return err
 	}
-	if dismiss && digest != "" && stateFD >= 0 {
-		if err := writeMOTDAck(stateFD, request.Account.UID, digest); err != nil {
-			fmt.Fprintln(warnings, "Warning: could not save MOTD preference; the message may appear next time.")
+	if dismiss && digest != "" && state != nil {
+		if err := state.write(digest); err != nil {
+			fmt.Fprintln(deps.warnings, "Warning: could not save MOTD preference; the message may appear next time.")
 		}
 	}
 	return nil
 }
 
-func readBriefingMOTD(path string) []byte {
-	file, err := (regularConfigFiles{}).Open(path)
+func readBriefingMOTD(files fs.FS) []byte {
+	file, err := files.Open("etc/motd")
 	if err != nil {
 		return nil
 	}

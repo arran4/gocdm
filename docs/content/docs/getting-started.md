@@ -64,6 +64,8 @@ profile example, license, sample config and themes under `/usr/local`. The examp
 `make install DESTDIR=/some/staging/root` to inspect a staged installation first.
 Nothing enables a login service or overwrites an existing user config.
 
+Release archives also retain `examples/cdmrc` for compatibility with older Gentoo binary recipes; use `examples/gocdmrc` for GoCDM-specific options.
+
 The system configuration path is `/etc/gocdmrc` (falling back to `/etc/cdmrc` when missing); user configuration is optional.
 See [configuration](../configuration/) before installing a system config.
 For release assets and Gentoo, see [upgrades and packages](../upgrading/).

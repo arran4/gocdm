@@ -1,4 +1,4 @@
-# Optional GoCDM example; install as ~/.cdmrc or /etc/cdmrc only after review.
+# Optional GoCDM example; install as ~/.gocdmrc or /etc/gocdmrc only after review.
 # Leave binlist unset to discover installed sessions and registered shells.
 countfrom=0
 xtty=keep
@@ -6,8 +6,9 @@ locktty=no
 startxlog="/dev/null"
 serverargs=("-nolisten" "tcp")
 
-# Optional machine state on the TUI login: clock, os, battery; use none to hide.
+# Optional machine state on the TUI login: clock, os, uptime, battery; use none to hide.
 # loginstatus="clock os battery"
+# Optional: loginstatus="clock os uptime battery"
 
 # Optional post-authentication briefing (default: none).
 # loginbriefing="greeting session motd"
