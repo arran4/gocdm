@@ -2,7 +2,6 @@ package config
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -42,28 +41,8 @@ func TestStateLoadSave(t *testing.T) {
 	}
 }
 
-func TestLoadStateInvalidJSON(t *testing.T) {
-	tmpHome, err := os.MkdirTemp("", "gocdm-home")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpHome)
-
-	t.Setenv("HOME", tmpHome)
-	t.Setenv("USERPROFILE", tmpHome)
-
-	stateDir := filepath.Join(tmpHome, ".config", "gocdm")
-	if err := os.MkdirAll(stateDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	statePath := filepath.Join(stateDir, "state.json")
-	if err := os.WriteFile(statePath, []byte("invalid json"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = LoadState()
-	if err == nil {
-		t.Fatal("Expected error loading invalid JSON state")
+func TestDecodeStateInvalidJSON(t *testing.T) {
+	if _, err := decodeState([]byte("invalid json")); err == nil {
+		t.Fatal("expected error decoding invalid JSON state")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"github.com/arran4/gocdm/session"
+	"io/fs"
 	"os"
 	"regexp"
 	"sort"
@@ -189,10 +190,14 @@ func setDesktopEnvVars(envMap map[string]string, sessionName, desktopSession, cu
 // BuildSessionEnv enriches baseEnv with user identity from passwdFile and optional
 // overrides from pamEnvFile.
 func BuildSessionEnv(baseEnv []string, username, passwdFile, pamEnvFile string) ([]string, error) {
+	return buildSessionEnv(baseEnv, username, passwdFile, pamEnvFile, nil)
+}
+
+func buildSessionEnv(baseEnv []string, username, passwdFile, pamEnvFile string, files fs.FS) ([]string, error) {
 	envMap := EnvSliceToMap(baseEnv)
 
 	if username != "" {
-		entry, err := LoadPasswdEntry(passwdFile, username)
+		entry, err := loadPasswdEntry(passwdFile, username, files)
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +208,7 @@ func BuildSessionEnv(baseEnv []string, username, passwdFile, pamEnvFile string) 
 	}
 
 	if pamEnvFile != "" {
-		if err := applyPamEnvFile(envMap, pamEnvFile); err != nil {
+		if err := applyPamEnv(envMap, pamEnvFile, files); err != nil {
 			return nil, err
 		}
 	}
@@ -220,7 +225,18 @@ type PasswdEntry struct {
 }
 
 func LoadPasswdEntry(path, username string) (*PasswdEntry, error) {
-	f, err := os.Open(path)
+	return loadPasswdEntry(path, username, nil)
+}
+
+func sessionEnvFile(path string, files fs.FS) (fs.File, error) {
+	if files == nil {
+		return os.Open(path)
+	}
+	return files.Open(path)
+}
+
+func loadPasswdEntry(path, username string, files fs.FS) (*PasswdEntry, error) {
+	f, err := sessionEnvFile(path, files)
 	if err != nil {
 		return nil, fmt.Errorf("open passwd file: %w", err)
 	}
@@ -269,7 +285,11 @@ func parsePasswdLine(line string) *PasswdEntry {
 }
 
 func applyPamEnvFile(envMap map[string]string, path string) error {
-	f, err := os.Open(path)
+	return applyPamEnv(envMap, path, nil)
+}
+
+func applyPamEnv(envMap map[string]string, path string, files fs.FS) error {
+	f, err := sessionEnvFile(path, files)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil

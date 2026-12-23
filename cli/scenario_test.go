@@ -41,6 +41,18 @@ func newSessionScenario(t *testing.T) *sessionScenario {
 	return scenario
 }
 
+// useConfigFixture exercises the real loader with an embedded, explicit config.
+func (scenario *sessionScenario) useConfigFixture(name string) string {
+	scenario.configFiles = config.NewLoader(config.ConfigPaths{}, scenarioFixtures)
+	scenario.configure = func(request Selection, mode OperatingMode) (*config.Config, error) {
+		if mode == ModeGettyLogin {
+			return scenario.configFiles.LoadSystem(request.ConfigPath)
+		}
+		return scenario.configFiles.Load(request.ConfigPath)
+	}
+	return "testdata/scenarios/" + name
+}
+
 func mockUnsupported(t *testing.T, scenario *sessionScenario) {
 	t.Helper()
 	scenario.process.SupportsLogin = true

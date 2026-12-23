@@ -4,27 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 func TestBuildSessionEnv(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "sessionenv")
-	if err != nil {
-		t.Fatal(err)
+	files := fstest.MapFS{
+		"passwd":       {Data: []byte("demo:x:1000:1000:Demo:/home/demo:/bin/bash\n")},
+		"pam_env.conf": {Data: []byte(scenarioFixture(t, "session.pam-env"))},
 	}
-	defer os.RemoveAll(tmpDir)
-
-	passwdPath := filepath.Join(tmpDir, "passwd")
-	if err := os.WriteFile(passwdPath, []byte("demo:x:1000:1000:Demo:/home/demo:/bin/bash\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	pamEnvPath := filepath.Join(tmpDir, "pam_env.conf")
-	pamEnv := scenarioFixture(t, "session.pam-env")
-	if err := os.WriteFile(pamEnvPath, []byte(pamEnv), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	env, err := BuildSessionEnv([]string{"EDITOR=nano"}, "demo", passwdPath, pamEnvPath)
+	env, err := buildSessionEnv([]string{"EDITOR=nano"}, "demo", "passwd", "pam_env.conf", files)
 	if err != nil {
 		t.Fatalf("BuildSessionEnv failed: %v", err)
 	}
@@ -51,18 +39,8 @@ func TestBuildSessionEnv(t *testing.T) {
 }
 
 func TestBuildSessionEnvMissingUser(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "sessionenv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	passwdPath := filepath.Join(tmpDir, "passwd")
-	if err := os.WriteFile(passwdPath, []byte("demo:x:1000:1000:Demo:/home/demo:/bin/bash\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = BuildSessionEnv(nil, "missing", passwdPath, "")
+	files := fstest.MapFS{"passwd": {Data: []byte("demo:x:1000:1000:Demo:/home/demo:/bin/bash\n")}}
+	_, err := buildSessionEnv(nil, "missing", "passwd", "", files)
 	if err == nil {
 		t.Fatal("expected error for missing user")
 	}
@@ -119,17 +97,8 @@ func TestParsePasswdLine(t *testing.T) {
 }
 
 func TestLoadPasswdEntryEdgeCases(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "sessionenv_passwd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	passwdData := scenarioFixture(t, "edge-cases.passwd")
-	passwdPath := filepath.Join(tmpDir, "passwd")
-	if err := os.WriteFile(passwdPath, []byte(passwdData), 0644); err != nil {
-		t.Fatal(err)
-	}
+	const passwdPath = "passwd"
+	files := fstest.MapFS{passwdPath: {Data: []byte(scenarioFixture(t, "edge-cases.passwd"))}}
 
 	tests := []struct {
 		name      string
@@ -171,7 +140,7 @@ func TestLoadPasswdEntryEdgeCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := LoadPasswdEntry(passwdPath, tt.username)
+			got, err := loadPasswdEntry(passwdPath, tt.username, files)
 			if (err != nil) != tt.expectErr {
 				t.Errorf("expected error: %v, got: %v", tt.expectErr, err)
 			}

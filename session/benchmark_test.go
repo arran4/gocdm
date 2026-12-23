@@ -2,36 +2,22 @@ package session
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 func BenchmarkDiscoverCustomSessions(b *testing.B) {
-	tmpDir, err := os.MkdirTemp("", "cdm-bench")
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// Create a bunch of fake desktop files
+	files := fstest.MapFS{}
 	for i := 0; i < 50; i++ {
 		content := fmt.Sprintf(scenarioFixture(b, "benchmark.desktop.tmpl"), i)
-		err := os.WriteFile(filepath.Join(tmpDir, fmt.Sprintf("session%d.desktop", i)), []byte(content), 0644)
-		if err != nil {
-			b.Fatal(err)
-		}
+		files[fmt.Sprintf("sessions/session%d.desktop", i)] = &fstest.MapFile{Data: []byte(content)}
 	}
-
-	d := NewDiscoverer()
-	// Mock ExecLookPath to avoid system calls
-	d.ExecLookPath = func(s string) (string, error) {
-		return s, nil
-	}
+	d := newMockDiscoverer()
+	d.Files = files
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sessions, err := d.discoverCustomSessions(tmpDir, "X")
+		sessions, err := d.discoverCustomSessions("sessions", X11)
 		if err != nil {
 			b.Fatal(err)
 		}

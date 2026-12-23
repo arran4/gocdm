@@ -2,8 +2,6 @@ package config
 
 import (
 	"embed"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,11 +50,9 @@ func TestLoadConfigWithSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "config with space")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadConfig(path)
+	const path = "config with space"
+	loader := NewLoader(ConfigPaths{}, fstest.MapFS{path: {Data: data}})
+	cfg, err := loader.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

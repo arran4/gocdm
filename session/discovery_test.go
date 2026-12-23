@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 //go:embed testdata/missing_exec.desktop
@@ -169,39 +170,23 @@ func TestDiscoverShellSessions(t *testing.T) {
 }
 
 func TestParseDesktopFileErrors(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "cdm-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
 	d := NewDiscoverer()
-
-	// Missing Exec
-	path1 := filepath.Join(tmpDir, "1.desktop")
-	if err := os.WriteFile(path1, missingExecContent, 0644); err != nil {
-		t.Fatalf("failed writing %s: %v", path1, err)
+	d.ExecLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	d.Files = fstest.MapFS{
+		"missing-exec.desktop":     {Data: missingExecContent},
+		"missing-tryexec.desktop":  {Data: missingTryExecContent},
+		"missing-exec-bin.desktop": {Data: missingExecBinContent},
 	}
-	if _, err := d.parseDesktopFile(path1, "X"); err == nil {
-		t.Error("Expected error for missing Exec")
-	}
-
-	// TryExec not found
-	path2 := filepath.Join(tmpDir, "2.desktop")
-	if err := os.WriteFile(path2, missingTryExecContent, 0644); err != nil {
-		t.Fatalf("failed writing %s: %v", path2, err)
-	}
-	if _, err := d.parseDesktopFile(path2, "X"); err == nil {
-		t.Error("Expected error for missing TryExec binary")
-	}
-
-	// Exec binary not found (when no TryExec)
-	path3 := filepath.Join(tmpDir, "3.desktop")
-	if err := os.WriteFile(path3, missingExecBinContent, 0644); err != nil {
-		t.Fatalf("failed writing %s: %v", path3, err)
-	}
-	if _, err := d.parseDesktopFile(path3, "X"); err == nil {
-		t.Error("Expected error for missing Exec binary")
+	for _, test := range []struct{ path, want string }{
+		{"missing-exec.desktop", "missing Exec or Name"},
+		{"missing-tryexec.desktop", "nonexistent_binary_xyz"},
+		{"missing-exec-bin.desktop", "nonexistent_binary_abc"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			if _, err := d.parseDesktopFile(test.path, X11); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("wanted %q, got %v", test.want, err)
+			}
+		})
 	}
 }
 

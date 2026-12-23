@@ -1,9 +1,8 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 func TestValidateHomeDir(t *testing.T) {
@@ -32,15 +31,11 @@ func TestValidateHomeDir(t *testing.T) {
 }
 
 func TestLookupAccount(t *testing.T) {
-	tmpDir := t.TempDir()
-	passwdPath := filepath.Join(tmpDir, "passwd")
-	passwdContent := scenarioFixture(t, "accounts.passwd")
-	if err := os.WriteFile(passwdPath, []byte(passwdContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	const passwdPath = "passwd"
+	files := fstest.MapFS{passwdPath: {Data: []byte(scenarioFixture(t, "accounts.passwd"))}}
 
 	t.Run("valid user", func(t *testing.T) {
-		acct, err := LookupAccount("alice", passwdPath)
+		acct, err := lookupAccount("alice", passwdPath, files)
 		if err != nil {
 			t.Fatalf("LookupAccount failed: %v", err)
 		}
@@ -53,7 +48,7 @@ func TestLookupAccount(t *testing.T) {
 	})
 
 	t.Run("empty shell defaults to /bin/sh", func(t *testing.T) {
-		acct, err := LookupAccount("noshell", passwdPath)
+		acct, err := lookupAccount("noshell", passwdPath, files)
 		if err != nil {
 			t.Fatalf("LookupAccount failed: %v", err)
 		}
@@ -63,20 +58,20 @@ func TestLookupAccount(t *testing.T) {
 	})
 
 	t.Run("missing user fails", func(t *testing.T) {
-		if _, err := LookupAccount("missing", passwdPath); err == nil {
+		if _, err := lookupAccount("missing", passwdPath, files); err == nil {
 			t.Fatal("expected error for missing user")
 		}
 	})
 
 	t.Run("bad uid entry fails", func(t *testing.T) {
-		if _, err := LookupAccount("baduid", passwdPath); err == nil {
+		if _, err := lookupAccount("baduid", passwdPath, files); err == nil {
 			t.Fatal("expected error for non-numeric uid")
 		}
 	})
 
 	t.Run("invalid username characters rejected", func(t *testing.T) {
 		for _, bad := range []string{"", "alice:0", "../root", "alice bob", "alice\x00"} {
-			if _, err := LookupAccount(bad, passwdPath); err == nil {
+			if _, err := lookupAccount(bad, passwdPath, files); err == nil {
 				t.Fatalf("expected error for username %q", bad)
 			}
 		}

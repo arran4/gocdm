@@ -400,7 +400,7 @@ func TestResolveOperatingMode(t *testing.T) {
 
 func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
 
 	scenario.process.Readlink = func(p string) (string, error) {
@@ -439,11 +439,7 @@ func TestRunPostLoginAutostartOnTTY1NeverPromptsPAM(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "echo-ok.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-ok.cdmrc")
 
 	exited := false
 	scenario.run(Selection{ConfigPath: configPath}, func(c int) {
@@ -469,7 +465,6 @@ func (a countingAuthenticator) AuthenticateConversation(conversation auth.Conver
 
 func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
 	mockUnsupported(t, scenario)
 
 	scenario.executor.state.save = func(home string, selection config.State, expectedUID int) error { return nil }
@@ -532,11 +527,7 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 	scenario.authentication.passwdFile = passwdPath
 	scenario.executor.environment.pamEnvFile = pamEnvPath
 
-	configPath := tmpDir + "/cdmrc"
-	content := scenarioFixture(t, "echo-ok.cdmrc")
-	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-ok.cdmrc")
 
 	exited := false
 	code := -1
@@ -561,7 +552,7 @@ func TestRunGettyAutoDetectAuthenticatesOnce(t *testing.T) {
 
 func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 	scenario := newSessionScenario(t)
-	mockEnvFiles(t, scenario)
+	mockNoAccountLookup(t, scenario)
 	mockUnsupported(t, scenario)
 
 	for _, k := range []string{
@@ -589,10 +580,7 @@ func TestRunExplicitLoginFalseInGettyContextSkipsAuth(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
-	configPath := tmpDir + "/cdmrc"
-	if err := os.WriteFile(configPath, []byte(scenarioFixture(t, "echo-ok.cdmrc")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	configPath := scenario.useConfigFixture("echo-ok.cdmrc")
 	scenario.run(Selection{ConfigPath: configPath, Mode: ModeSelectUser}, func(c int) {
 		t.Fatalf("unexpected exit(%d)", c)
 	})
