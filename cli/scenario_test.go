@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"testing"
 
 	"github.com/arran4/gocdm/auth"
@@ -140,14 +139,4 @@ func testConversationCredentials(conversation auth.Conversation) (string, string
 		return "", "", err
 	}
 	return username, response, nil
-}
-
-func currentUsername() string {
-	if envUser := os.Getenv("USER"); envUser != "" {
-		return envUser
-	}
-	if u, err := user.Current(); err == nil {
-		return u.Username
-	}
-	return ""
 }
