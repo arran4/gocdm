@@ -16,6 +16,7 @@ const SystemConfigPath = "/etc/cdmrc"
 type Config struct {
 	DialogRC           string
 	LoginStatus        string
+	LoginBriefing      string
 	CountFrom          int
 	Display            int
 	XTTY               string // "keep" or an absolute VT number
@@ -57,6 +58,26 @@ func parseConfigReader(r io.Reader, cfg *Config) error {
 				}
 			}
 			cfg.LoginStatus = strings.Join(fields, " ")
+		case "loginbriefing":
+			fields := strings.Fields(trimShellQuotes(value))
+			seen := map[string]bool{}
+			for _, field := range fields {
+				switch field {
+				case "greeting", "session", "motd":
+				case "none":
+					if len(fields) == 1 {
+						break
+					}
+					fallthrough
+				default:
+					return fmt.Errorf("config line %d (loginbriefing): use greeting, session, motd or none", lineNo)
+				}
+				if seen[field] {
+					return fmt.Errorf("config line %d (loginbriefing): duplicate section %q", lineNo, field)
+				}
+				seen[field] = true
+			}
+			cfg.LoginBriefing = strings.Join(fields, " ")
 		case "countfrom":
 			if v, err := strconv.Atoi(trimShellQuotes(value)); err == nil {
 				cfg.CountFrom = v

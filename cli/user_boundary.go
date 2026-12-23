@@ -44,7 +44,7 @@ type userLaunchRequest struct {
 	Environment []string
 }
 
-// InternalUserOperation serves two private self-exec calls. The payload is data,
+// InternalUserOperation serves private self-exec calls. The payload is data,
 // never authority. The authenticated parent sets kernel credentials before exec;
 // the child verifies them before it reads user paths or starts a session.
 func InternalUserOperation() (int, bool) {
@@ -180,6 +180,16 @@ func launchAsCurrentUser(request userLaunchRequest) error {
 	account, chosen, plan := request.Account, request.Choice, request.Plan
 	if account.UID == 0 && plan.Kind != session.Console {
 		return fmt.Errorf("graphical sessions require an unprivileged authenticated account")
+	}
+	// This is the unprivileged launch helper, after verified kernel identity
+	// and the supervisor's required PAM/session and terminal setup.
+	if err := runLoginBriefing(request); err != nil {
+		if errors.Is(err, dialog.ErrCancelled) {
+			return nil
+		}
+		// The briefing itself is optional; a broken terminal UI must not
+		// replace the result of authentication or block an otherwise valid login.
+		fmt.Fprintf(os.Stderr, "Warning: cannot show login briefing: %q\n", err.Error())
 	}
 	dir, err := resolveSessionDirectory(account.HomeDir, os.Chdir, os.Stderr)
 	if err != nil {

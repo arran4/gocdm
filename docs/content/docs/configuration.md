@@ -109,3 +109,25 @@ suppress future messages emitted on the tty.
 PAM notices are still displayed in order. Personal mail, last-login details or
 home-directory files are not read by this status panel; account-specific notices
 belong in the authenticated PAM/session policy, not the pre-login display.
+
+### Optional post-authentication briefing
+
+Set `loginbriefing="greeting session motd"` in `/etc/cdmrc` or the
+authenticated user's GoCDM configuration. Omit unwanted sections, or use
+`loginbriefing=none` (the default) to skip the briefing. The screen is shown
+only for authenticated non-root direct console logins, after PAM/session setup
+and before starting the selected session. It is separate from PAM prompts and
+notices and never hides them. Unavailable or empty sections are omitted.
+Current sections show the account name, the selected session (when known), and
+the readable static `/etc/motd`. Last-login and mailbox data are left to PAM
+or the session rather than guessed by GoCDM.
+
+Use Page Up/Page Down to scroll and Ctrl+L to repaint. Continue starts the
+selected session; Cancel returns without starting it. Select **Hide MOTD
+until it changes** and then Continue to acknowledge the exact bytes of that
+file for your account. Changed content is displayed again. GoCDM stores only
+the digest in a private directory under absolute `XDG_STATE_HOME`, or under
+`~/.local/state/gocdm` when XDG state is unset or relative. The state must be
+writable safely under the authenticated account; otherwise the MOTD remains
+visible and acknowledgement is unavailable. PAM-provided MOTD notices are
+unaffected, even if they repeat the same content.
