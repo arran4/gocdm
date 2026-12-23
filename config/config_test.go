@@ -104,3 +104,45 @@ func TestLoadConfigDefaultDiscoveryOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestLoginStatusConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		input, want string
+		invalid     bool
+	}{
+		{`loginstatus="os clock"`, "os clock", false},
+		{"loginstatus=none", "none", false},
+		{"loginstatus=mail", "", true},
+		{`loginstatus="none battery"`, "", true},
+	} {
+		cfg := DefaultConfig()
+		err := parseConfigReader(strings.NewReader(c.input), cfg)
+		if (err != nil) != c.invalid || cfg.LoginStatus != c.want {
+			t.Errorf("%s: value=%q err=%v", c.input, cfg.LoginStatus, err)
+		}
+	}
+}
+
+func TestParseLoginBriefing(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"greeting session motd", true},
+		{"none", true},
+		{"none motd", false},
+		{"motd motd", false},
+		{"mail", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			cfg, err := ReadConfig(strings.NewReader("loginbriefing=\"" + tc.value + "\"\n"))
+			if (err == nil) != tc.valid {
+				t.Fatalf("config error = %v", err)
+			}
+			if tc.valid && cfg.LoginBriefing != tc.value {
+				t.Fatalf("got %q; want %q", cfg.LoginBriefing, tc.value)
+			}
+		})
+	}
+}

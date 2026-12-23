@@ -398,6 +398,26 @@ jobs:
           distribution: goreleaser
           version: '~> v2'
           args: release --snapshot --clean
+      - name: Verify Linux console archive variants
+        if: ${{ needs.route.outputs.run_release != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for binary in gocdm gocdm-nopam; do
+            for arch in amd64 arm64; do
+              assets=(dist/"${binary}"_*_linux_"${arch}".tar.gz)
+              [[ "${#assets[@]}" == 1 ]]
+              inventory=$(tar -tzf "${assets[0]}")
+              for member in "$binary" README.md license.txt profile.sh examples/cdmrc; do
+                grep -Fx -- "$member" <<< "$inventory"
+              done
+              grep -q '^themes/.' <<< "$inventory"
+              if [[ "$binary" == gocdm-nopam ]]; then
+                ! grep -Fxq gocdm <<< "$inventory"
+              fi
+            done
+          done
       - name: Run GoReleaser
         if: ${{ needs.route.outputs.run_release == 'true' }}
         uses: goreleaser/goreleaser-action@v6

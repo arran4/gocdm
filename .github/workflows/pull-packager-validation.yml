@@ -15,10 +15,21 @@ jobs:
         with:
           mode: release
           tag: v0.0.29
-          targets: cask,arch,nix,ebuild-binary
+          targets: ebuild-binary
           output: candidate
-      - name: Verify candidate index
-        run: jq -e '.files | length > 0' candidate/pull-packager-index.json
+      - name: Verify Gentoo install parity
+        run: |
+          set -euo pipefail
+          jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/gocdm-bin/gocdm-bin-0.0.29.ebuild"' candidate/pull-packager-index.json
+          ebuild=candidate/gocdm-bin-0.0.29.ebuild
+          bash -n "$ebuild"
+          grep -F 'gocdm_0.0.29_linux_amd64.tar.gz' "$ebuild"
+          grep -F 'gocdm_0.0.29_linux_arm64.tar.gz' "$ebuild"
+          grep -F 'sys-libs/pam' "$ebuild"
+          grep -F 'dosym ../../usr/bin/gocdm /opt/bin/gocdm' "$ebuild"
+          grep -F 'newdoc examples/cdmrc cdmrc.example' "$ebuild"
+          grep -F 'insinto /usr/share/gocdm/themes' "$ebuild"
+          grep -F 'elog "GoCDM does not change getty, PAM, SDDM or shell startup configuration."' "$ebuild"
       - uses: actions/upload-artifact@v4
         with:
           name: package-candidate

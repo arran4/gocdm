@@ -100,7 +100,8 @@ func (conversation *Conversation) show(prompt *auth.Prompt, notices []auth.Notic
 	})
 	diagnostics := findDiagnostics(conversation.options)
 	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil, diagnostics)
-	if err := runDialog(app, diagnostics.bind(app, root, theme), ctx); err != nil {
+	refresh := addLoginStatus(app, root, conversation.options)
+	if err := runDialog(app, diagnostics.bind(app, root, theme), ctx, refresh); err != nil {
 		if field != nil {
 			field.SetText("")
 		}
@@ -178,13 +179,13 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 			return false
 		}
 		lastWidth, lastHeight = width, height
-		panelWidth := min(50, width)
+		panelWidth := conversationWidth(width)
 		padding := 1
 		if panelWidth < 25 {
 			padding = 0
 		}
 		panel.SetBorderPadding(0, 0, padding, padding)
-		contentWidth := panelWidth - 2 - 2*padding
+		contentWidth := max(1, panelWidth-2-2*padding)
 		diagnostics.resizeIndicator(indicator, contentWidth)
 		continueLabel := "Continue"
 		if contentWidth < 23 {
@@ -206,7 +207,15 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 		if indicator != nil {
 			indicatorHeight = 1
 		}
-		messageHeight := min(lines, 10, max(0, height-3-controls-indicatorHeight))
+		statusRows := 0
+		if height >= 20 && width >= 28 {
+			statusRows = 1 // reserve room for the optional machine-status line
+		}
+		available := max(0, height-3-statusRows-controls-indicatorHeight)
+		messageHeight := min(lines, 12, available)
+		if !hasPrompt {
+			messageHeight = max(messageHeight, min(7, available))
+		}
 		if messageHeight < lines {
 			panel.SetTitle(" PgUp/PgDn ")
 		} else {
@@ -219,4 +228,8 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 		return false
 	})
 	return root
+}
+
+func conversationWidth(terminalWidth int) int {
+	return min(terminalWidth, min(78, max(56, terminalWidth*3/4)))
 }
