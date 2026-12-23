@@ -5,10 +5,7 @@
     "ebuild-binary": {
       "category": "app-misc",
       "binary": "gocdm",
-      "platform-assets": {
-        "linux/x86_64": "gocdm_*_linux_amd64.tar.gz",
-        "linux/aarch64": "gocdm_*_linux_arm64.tar.gz"
-      }
+      "archive-id": "gocdm"
     }
   }
 }
