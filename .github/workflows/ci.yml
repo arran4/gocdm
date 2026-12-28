@@ -132,7 +132,7 @@ jobs:
           set -euo pipefail
           changed=false
           if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.action }}" != "closed" ]]; then
-            files=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/ci.yml .goreleaser.yaml)
+            files=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/ci.yml .goreleaser.yaml scripts/ci/verify-amd64-baseline.sh)
             if [[ -n "$files" ]]; then changed=true; fi
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
@@ -359,7 +359,9 @@ jobs:
     # In practice, include all quality gates here (for example: go-test, go-vet, go-lint, format).
     needs: [route, discover, go-test, prepare-release-tag]
     if: ${{ needs.discover.outputs.has_go == 'true' && needs.discover.outputs.has_goreleaser == 'true' && (needs.route.outputs.run_release == 'true' || needs.route.outputs.run_build == 'true' || needs.discover.outputs.release_files_changed == 'true') }}
-    runs-on: ubuntu-latest
+    # The generic PAM binary includes C runtime startup objects. Ubuntu
+    # 26.04's baseline can require x86-64-v3 even when Go targets v1.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -400,6 +402,8 @@ jobs:
             echo "::endgroup::"
             exit 1
           fi
+      - name: Install pre-AVX2 runtime smoke tool
+        run: sudo apt-get install -y --no-install-recommends qemu-user
       - name: Ensure tag locally
         if: ${{ needs.route.outputs.run_release == 'true' }}
         run: |

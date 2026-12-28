@@ -11,11 +11,22 @@ builds:
     goarch:
       - amd64
       - arm64
+    goamd64: [v1]
+    hooks:
+      post:
+        # Runs before archive creation/publication, not just in a later job.
+        - cmd: bash scripts/ci/verify-amd64-baseline.sh "{{ .Target }}" "{{ .Path }}"
+          output: true
     ldflags: &common-ldflags
       - -s
       - -w
       - -X github.com/arran4/gocdm/cli.Version={{.Version}}
     overrides:
+      - goos: linux
+        goarch: amd64
+        env:
+          - CGO_ENABLED=1
+          - CGO_CFLAGS=-O2 -g -march=x86-64 -mtune=generic
       - goos: linux
         goarch: arm64
         env:
