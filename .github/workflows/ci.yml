@@ -464,8 +464,9 @@ jobs:
 
       - name: Attach Gentoo recipe and completion index to the draft
         if: ${{ inputs.prepare_gentoo_draft }}
-        uses: arran4/pull-packager@v0.1.15
+        uses: arran4/pull-packager@v0.1.20
         with:
           mode: release
           tag: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          source-ref: ${{ github.sha }}
           upload: 'true'
