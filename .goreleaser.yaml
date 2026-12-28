@@ -114,6 +114,8 @@ nfpms:
 checksum:
   name_template: checksums.txt
 release:
+  # Untagged draft releases must refer to the exact build, not master.
+  target_commitish: '{{ .FullCommit }}'
   mode: replace
 snapshot:
   version_template: '{{ .Tag }}-next'
