@@ -25,9 +25,10 @@ const internalUserOperation = "GOCDM_INTERNAL_USER_OPERATION"
 const maxUserPayload = 4 << 20
 
 type userSelectionRequest struct {
-	Account        config.AccountInfo
-	System         config.Config
-	ExplicitConfig bool
+	Account           config.AccountInfo
+	System            config.Config
+	ExplicitConfig    bool
+	BriefingStateHome *string
 }
 
 type userSelectionData struct {
@@ -35,6 +36,7 @@ type userSelectionData struct {
 	Theme    *dialog.DialogRC
 	State    config.State
 	Sessions []session.Session
+	MOTD     motdPreview
 }
 
 type userLaunchRequest struct {
@@ -173,7 +175,10 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 	if err != nil {
 		return userSelectionData{}, err
 	}
-	return userSelectionData{Config: *cfg, State: state, Sessions: sessions, Theme: theme}, nil
+	return userSelectionData{
+		Config: *cfg, State: state, Sessions: sessions, Theme: theme,
+		MOTD: previewLoginMOTD(account, cfg, request.BriefingStateHome),
+	}, nil
 }
 
 func launchAsCurrentUser(request userLaunchRequest) error {
@@ -258,7 +263,7 @@ func chooseAuthenticatedSession(ctx context.Context, request Selection, cfg *con
 		return SessionChoice{}, errors.New("authenticated account is missing")
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	data, err := readAuthenticatedSelection(readCtx, userSelectionRequest{Account: *account, System: *cfg, ExplicitConfig: request.ConfigPath != ""}, streams.Err)
+	data, err := readAuthenticatedSelection(readCtx, userSelectionRequest{Account: *account, System: *cfg, ExplicitConfig: request.ConfigPath != "", BriefingStateHome: request.briefingStateHome}, streams.Err)
 	cancel()
 	if err != nil {
 		return SessionChoice{}, err
@@ -266,11 +271,19 @@ func chooseAuthenticatedSession(ctx context.Context, request Selection, cfg *con
 	// Treat even well-formed helper output as user controlled. Only the
 	// configuration already loaded by the supervisor sets privileged VT policy.
 	data.Config.Display, data.Config.XTTY, data.Config.LockTTY = cfg.Display, cfg.XTTY, cfg.LockTTY
-	return presentSession(ctx, request, &data.Config, &data.State, data.Sessions, account.HomeDir,
+	var receipt briefingReceipt
+	choice, err := presentSession(ctx, request, &data.Config, &data.State, data.Sessions, account.HomeDir,
 		func(ctx context.Context, title string, names, details []string, start, index int, _ string, version string) (int, error) {
-			return dialog.ShowMenu(title, names, details, start, index, "", version,
-				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme}, request.health.dialogOption())
+			briefing, result := menuLoginBriefing(*account, &data.Config, data.Sessions, data.MOTD)
+			selected, err := dialog.ShowMenu(title, names, details, start, index, "", version,
+				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme}, request.health.dialogOption(), briefing)
+			if err == nil && result.Shown {
+				receipt = makeBriefingReceipt(&data.Config, data.MOTD, result.DismissMOTD)
+			}
+			return selected, err
 		})
+	choice.Briefing = receipt
+	return choice, err
 }
 
 func superviseAuthenticatedSession(ctx context.Context, request Selection, chosen SessionChoice, plan LaunchPlan, account *config.AccountInfo, streams Streams, environment []string) error {

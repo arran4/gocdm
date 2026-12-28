@@ -115,3 +115,68 @@ func TestMOTDStateOSPermissionsAndSymlink(t *testing.T) {
 		t.Fatalf("symlink target changed: %q, %v", data, err)
 	}
 }
+
+func TestInlineMOTDReceiptRevalidatedAfterPAM(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                       string
+		actualText, actualHome     string
+		dismiss, wantShow, wantAck bool
+	}{
+		{"accepted preview", "Notice", "/state/fixture", true, false, true},
+		{"no dismissal", "Notice", "/state/fixture", false, false, false},
+		{"PAM changed XDG state", "Notice", "/state/other", true, true, false},
+		{"MOTD changed", "New notice", "/state/fixture", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fstest.MapFS{"etc/motd": &fstest.MapFile{Data: []byte("Notice")}}
+			account := config.AccountInfo{Username: "fixture", HomeDir: "/home/fixture", UID: 1234}
+			state := &memoryBriefingState{}
+			open := func(home, xdg string, uid int) (briefingState, error) { return state, nil }
+			preview := prepareLoginMOTD(account, "/state/fixture", files, open)
+			if preview.Text != "Notice" || !preview.CanDismiss || state.ack != "" {
+				t.Fatalf("preview = %+v, ack = %q", preview, state.ack)
+			}
+			cfg := &config.Config{LoginBriefing: "greeting session motd"}
+			receipt := makeBriefingReceipt(cfg, preview, tc.dismiss)
+			files["etc/motd"] = &fstest.MapFile{Data: []byte(tc.actualText)}
+			called := false
+			err := showAuthenticatedBriefing(userLaunchRequest{Account: account,
+				Choice:      SessionChoice{Config: cfg, Briefing: receipt},
+				Environment: []string{"XDG_STATE_HOME=" + tc.actualHome}},
+				briefingDependencies{files: files, openState: open, warnings: io.Discard,
+					show: func(lines []string, canDismiss bool, _ ...any) (bool, error) {
+						called = true
+						if len(lines) != 1 || !strings.Contains(lines[0], tc.actualText) {
+							t.Fatalf("unexpected residual briefing %q", lines)
+						}
+						return false, nil
+					}})
+			if err != nil || called != tc.wantShow || (state.ack != "") != tc.wantAck {
+				t.Fatalf("err=%v show=%v ack=%q", err, called, state.ack)
+			}
+			if tc.wantAck {
+				if again := prepareLoginMOTD(account, "/state/fixture", files, open); again.Text != "" {
+					t.Fatalf("acknowledged MOTD shown again: %+v", again)
+				}
+			}
+		})
+	}
+}
+
+func TestInlineMOTDUnavailableStateDoesNotDismiss(t *testing.T) {
+	files := fstest.MapFS{"etc/motd": &fstest.MapFile{Data: []byte("Notice")}}
+	account := config.AccountInfo{Username: "fixture", HomeDir: "/home/fixture", UID: 1234}
+	cfg := &config.Config{LoginBriefing: "motd"}
+	if preview := previewLoginMOTD(account, cfg, nil); preview.Text != "" {
+		t.Fatalf("unverified state context unexpectedly produced preview: %+v", preview)
+	}
+	open := func(string, string, int) (briefingState, error) { return nil, os.ErrPermission }
+	preview := prepareLoginMOTD(account, "", files, open)
+	if preview.Text != "Notice" || preview.CanDismiss {
+		t.Fatalf("unwritable state preview = %+v", preview)
+	}
+	if makeBriefingReceipt(cfg, preview, true).DismissMOTD {
+		t.Fatal("unavailable state accepted dismissal")
+	}
+}

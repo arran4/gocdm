@@ -68,12 +68,28 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 	}
 
 	height := min(len(options)+4, 20)
+	briefing := findMenuBriefing(opts)
+	content := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(list, 0, 1, true)
+	welcome := tview.NewTextView().SetWordWrap(true).SetScrollable(false)
+	welcome.SetBorder(true).SetTitle(" Welcome ").SetBorderPadding(0, 0, 1, 1)
+	welcome.SetBackgroundColor(list.GetBackgroundColor())
+	welcome.SetBorderColor(list.GetBorderColor())
+	if rc != nil {
+		if attr, ok := rc.Attributes["title_color"]; ok {
+			welcome.SetTitleColor(MapColor(attr.Foreground))
+		}
+		if attr, ok := rc.Attributes["item_color"]; ok {
+			welcome.SetTextColor(MapColor(attr.Foreground))
+		}
+	}
+	visible, dismiss := false, false
 	menuColumn := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 0, 1, false).AddItem(list, height, 0, true).AddItem(nil, 0, 1, false)
+		AddItem(nil, 0, 1, false).AddItem(content, height, 0, true).AddItem(nil, 0, 1, false)
 	flex := tview.NewFlex().
 		AddItem(nil, 0, 1, false).AddItem(menuColumn, 60, 0, true).AddItem(nil, 0, 1, false)
 
 	applyScreenTheme(app, flex, rc)
+	content.SetBackgroundColor(flex.GetBackgroundColor())
 
 	versionView := tview.NewTextView().
 		SetText(version).
@@ -102,15 +118,34 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 	}
 	paint := app.GetBeforeDrawFunc()
 	lastWidth, lastHeight := 0, 0
+	lastText := ""
 	app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		if paint != nil {
 			paint(screen)
 		}
 		width, heightLimit := screen.Size()
-		if width != lastWidth || heightLimit != lastHeight {
-			lastWidth, lastHeight = width, heightLimit
-			flex.ResizeItem(menuColumn, min(60, width), 0)
-			menuColumn.ResizeItem(list, max(0, min(height, heightLimit-footerRows)), 0)
+		text := briefing.text(list.GetCurrentItem(), dismiss)
+		if width != lastWidth || heightLimit != lastHeight || text != lastText {
+			lastWidth, lastHeight, lastText = width, heightLimit, text
+			layout := preferredMenuLayout(width, max(0, heightLimit-footerRows), height, text)
+			visible = layout.welcomeHeight > 0
+			flex.ResizeItem(menuColumn, layout.width, 0)
+			menuColumn.ResizeItem(content, layout.height, 0)
+			content.Clear().SetDirection(tview.FlexRow)
+			if visible {
+				welcome.SetText(text)
+				if layout.beside {
+					content.SetDirection(tview.FlexColumn).
+						AddItem(list, layout.menuWidth, 0, true).
+						AddItem(nil, 1, 0, false).
+						AddItem(welcome, 0, 1, false)
+				} else {
+					content.AddItem(welcome, layout.welcomeHeight, 0, false).
+						AddItem(list, 0, 1, true)
+				}
+			} else {
+				content.AddItem(list, 0, 1, true)
+			}
 			diagnostics.resizeIndicator(indicator, width)
 		}
 		return false
@@ -123,6 +158,9 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 
 	list.SetSelectedFunc(func(index int, mainText string, secondaryText string, shortcut rune) {
 		selectedIdx = index
+		if briefing.Result != nil && visible {
+			*briefing.Result = MenuBriefingResult{Shown: true, DismissMOTD: dismiss}
+		}
 		app.Stop()
 	})
 
@@ -130,6 +168,10 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		if event.Key() == tcell.KeyEscape {
 			selectionError = fmt.Errorf("cancelled")
 			app.Stop()
+			return nil
+		}
+		if visible && briefing.CanDismissMOTD && (event.Rune() == 'h' || event.Rune() == 'H') {
+			dismiss = !dismiss
 			return nil
 		}
 		if event.Rune() == '?' {
