@@ -200,6 +200,7 @@ func launchAsCurrentUser(request userLaunchRequest) error {
 	}
 	env := config.EnvSliceToMap(request.Environment)
 	env["PWD"] = dir
+	inheritManagerDataDirs(account, plan.Kind, env)
 	// All program resolution takes place after the credential transition
 	// and chdir. The self-exec itself receives a clean environment.
 	if err := os.Setenv("PATH", env["PATH"]); err != nil {
