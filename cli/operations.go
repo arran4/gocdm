@@ -7,6 +7,7 @@ import (
 
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"github.com/arran4/gocdm/session"
 )
 
@@ -46,10 +47,11 @@ type SessionContext struct{ Context context.Context }
 
 // SessionChoice is the selected session and the configuration used to select it.
 type SessionChoice struct {
-	Config   *config.Config
-	Session  session.Session
-	Home     string
-	Briefing briefingReceipt
+	Config            *config.Config
+	Session           session.Session
+	Home              string
+	Briefing          briefingReceipt
+	DashboardOverflow []dashboard.Panel
 }
 
 func loadInvocationConfig(request Selection, mode OperatingMode) (*config.Config, error) {

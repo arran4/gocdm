@@ -180,3 +180,20 @@ func TestCanonicalConfigAndLegacyFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardConfigInheritedWithoutChangingLegacyDefaults(t *testing.T) {
+	system, err := ReadConfig(strings.NewReader("dashboard.module.heat=\"temperature.numeric.v1 coretemp\"\ndashboard.login=\"clock heat\"\ndashboard.selection=\"motd session mail\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := ReadConfigWithDashboard(strings.NewReader("dashboard.selection=\"session last-login\"\ndashboard.selection.layout=compact\n"), system.Dashboard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(user.Dashboard.Stages["login"].Modules) != 2 || len(user.Dashboard.Stages["selection"].Modules) != 2 || len(system.Dashboard.Stages["selection"].Modules) != 3 {
+		t.Fatal("incorrect scoped inheritance")
+	}
+	if _, err := ReadConfig(strings.NewReader("dashboard.login=\"last-login\"\n")); err == nil {
+		t.Fatal("account module accepted before login")
+	}
+}

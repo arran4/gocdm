@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"io"
 	"io/fs"
 	"os"
@@ -146,7 +147,14 @@ func (loader *Loader) readPath(path string, optional bool) (cfg *Config, result 
 
 // ReadConfig parses and validates an already acquired configuration stream.
 func ReadConfig(reader io.Reader) (*Config, error) {
+	return ReadConfigWithDashboard(reader, dashboard.Config{})
+}
+
+// ReadConfigWithDashboard preserves only dashboard settings from the system
+// configuration; other legacy user configuration semantics remain unchanged.
+func ReadConfigWithDashboard(reader io.Reader, inherited dashboard.Config) (*Config, error) {
 	cfg := DefaultConfig()
+	cfg.Dashboard = inherited.Clone()
 	const maxConfigSize = 1 << 20
 	limited := &io.LimitedReader{R: reader, N: maxConfigSize + 1}
 	if err := parseConfigReader(limited, cfg); err != nil {
@@ -154,6 +162,9 @@ func ReadConfig(reader io.Reader) (*Config, error) {
 	}
 	if limited.N == 0 {
 		return nil, fmt.Errorf("configuration exceeds %d bytes", maxConfigSize)
+	}
+	if err := cfg.Dashboard.Validate(dashboard.Builtins()); err != nil {
+		return nil, err
 	}
 	if err := validateSessionLists(cfg); err != nil {
 		return nil, err

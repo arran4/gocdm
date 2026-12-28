@@ -18,6 +18,7 @@ import (
 
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 )
 
 const maxMOTD = 64 << 10
@@ -64,7 +65,7 @@ func openDiskBriefingState(home, xdg string, uid int) (briefingState, error) {
 func runLoginBriefing(request userLaunchRequest) error {
 	account := request.Account
 	cfg := request.Choice.Config
-	if cfg == nil || cfg.LoginBriefing == "" || cfg.LoginBriefing == "none" || account.UID <= 0 ||
+	if cfg == nil || ((cfg.LoginBriefing == "" || cfg.LoginBriefing == "none") && len(request.Choice.DashboardOverflow) == 0) || account.UID <= 0 ||
 		os.Getuid() != account.UID || os.Geteuid() != account.UID {
 		return nil
 	}
@@ -179,10 +180,14 @@ func showAuthenticatedBriefing(request userLaunchRequest, deps briefingDependenc
 			lines = append(lines, "Message of the day\n"+display)
 		}
 	}
-	if len(lines) == 0 {
+	var opts []any
+	if len(request.Choice.DashboardOverflow) > 0 {
+		opts = append(opts, dialog.DashboardOption{Enabled: true, Mode: cfg.Dashboard.Stage(dashboard.Overflow).Mode, Panels: request.Choice.DashboardOverflow})
+	}
+	if len(lines) == 0 && len(opts) == 0 {
 		return nil
 	}
-	dismiss, err := deps.show(lines, digest != "" && state != nil)
+	dismiss, err := deps.show(lines, digest != "" && state != nil, opts...)
 	if err != nil {
 		return err
 	}

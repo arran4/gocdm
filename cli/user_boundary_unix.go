@@ -20,6 +20,7 @@ import (
 
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 )
 
 type regularConfigFiles struct{}
@@ -105,45 +106,49 @@ func readTheme(path string, files fs.FS) (*dialog.DialogRC, error) {
 
 func readAuthenticatedSelection(ctx context.Context, request userSelectionRequest, notices io.Writer) (userSelectionData, error) {
 	var data userSelectionData
+	err := readAuthenticatedUserJSON(ctx, request.Account, "selection", request, &data, notices)
+	return data, err
+}
+func readAuthenticatedDashboard(ctx context.Context, request userDashboardRequest) ([]dashboard.Panel, error) {
+	var panels []dashboard.Panel
+	err := readAuthenticatedUserJSON(ctx, request.Account, "dashboard", request, &panels, io.Discard)
+	return panels, err
+}
+func readAuthenticatedUserJSON(ctx context.Context, account config.AccountInfo, operation string, request, result any, notices io.Writer) error {
 	if os.Geteuid() != 0 {
-		return data, errors.New("direct login selection requires the privileged supervisor")
+		return errors.New("direct login helper requires the privileged supervisor")
 	}
 	executable, err := authenticatedHelperExecutable()
 	if err != nil {
-		return data, err
+		return err
 	}
-	credentials, err := buildAccountCredential(&request.Account)
+	credentials, err := buildAccountCredential(&account)
 	if err != nil {
-		return data, err
+		return err
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
-		return data, err
+		return err
 	}
 	child := exec.CommandContext(ctx, executable)
 	child.Dir = "/"
-	child.Env = cleanUserOperationEnv("selection", &request.Account)
+	child.Env = cleanUserOperationEnv(operation, &account)
 	child.Stdin = bytes.NewReader(payload)
 	child.Stderr = notices
 	child.SysProcAttr = &syscall.SysProcAttr{Credential: credentials}
-	// A pipe and a bounded decoder prevent a user-controlled directory or
-	// child from causing an unbounded allocation in the login supervisor.
 	output, err := child.StdoutPipe()
 	if err != nil {
-		return data, err
+		return err
 	}
-	if err := child.Start(); err != nil {
-		return data, err
+	if err = child.Start(); err != nil {
+		return err
 	}
-	decodeErr := decodeUserPayload(output, &data)
+	decodeErr := decodeUserPayload(output, result)
 	closeErr := output.Close()
 	if err := child.Wait(); err != nil {
-		return data, fmt.Errorf("read session choices under authenticated credentials: %w", errors.Join(err, ctx.Err()))
+		return fmt.Errorf("read %s under authenticated credentials: %w", operation, errors.Join(err, ctx.Err()))
 	}
-	if decodeErr != nil || closeErr != nil {
-		return data, errors.Join(decodeErr, closeErr)
-	}
-	return data, nil
+	return errors.Join(decodeErr, closeErr)
 }
 
 func runAuthenticatedProgram(ctx context.Context, request userLaunchRequest, streams Streams) (int, error) {
@@ -194,7 +199,10 @@ func userConfig(home string, fallback *config.Config) (*config.Config, error) {
 		if len(data) > maxUserPayload {
 			return nil, errors.New("user configuration exceeds size limit")
 		}
-		return config.ReadConfig(bytes.NewReader(data))
+		if fallback == nil {
+			return config.ReadConfig(bytes.NewReader(data))
+		}
+		return config.ReadConfigWithDashboard(bytes.NewReader(data), fallback.Dashboard)
 	}
 	return fallback, nil
 }

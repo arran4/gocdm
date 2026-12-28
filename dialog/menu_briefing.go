@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"github.com/arran4/gocdm/internal/dashboard"
 	"strings"
 
 	"github.com/rivo/tview"
@@ -10,12 +11,14 @@ import (
 // A receipt is emitted only when the combined view is visible at selection.
 type MenuBriefingOption struct {
 	Text           func(index int) string
+	Panels         func(index int) []dashboard.Panel
 	CanDismissMOTD bool
 	Result         *MenuBriefingResult
 }
 
 type MenuBriefingResult struct {
 	Shown       bool
+	Displayed   map[string]bool
 	DismissMOTD bool
 }
 

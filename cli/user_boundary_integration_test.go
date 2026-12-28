@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arran4/gocdm/config"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"github.com/arran4/gocdm/session"
 	"golang.org/x/sys/unix"
 )
@@ -313,5 +314,45 @@ func TestKernelX11LogRemainsUnprivilegedDuringPathChanges(t *testing.T) {
 	}
 	if current, err := os.ReadFile(protected); err != nil || !bytes.Equal(current, want) {
 		t.Fatalf("protected log changed: %v", err)
+	}
+}
+
+func TestKernelDashboardReadsOnlyAuthenticatedAccountFiles(t *testing.T) {
+	f := newBoundaryFixture(t)
+	mail := filepath.Join(f.home, "Maildir", "new")
+	if err := os.MkdirAll(mail, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(filepath.Dir(mail), f.account.UID, f.account.GID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(mail, f.account.UID, f.account.GID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mail, "notice"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var cfg dashboard.Config
+	if err := cfg.Set("dashboard.selection", "mail"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request := userDashboardRequest{Account: f.account, Config: cfg}
+	panels, err := readAuthenticatedDashboard(ctx, request)
+	if err != nil || len(panels) != 1 || panels[0].Text() != "1 new (Maildir)" {
+		t.Fatalf("private dashboard: %v %v", panels, err)
+	}
+	// A root-only directory is inaccessible to a downgraded helper even
+	// though the supervisor can read it.
+	if err := os.Chown(mail, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mail, 0700); err != nil {
+		t.Fatal(err)
+	}
+	panels, err = readAuthenticatedDashboard(ctx, request)
+	if err != nil || len(panels) != 0 {
+		t.Fatalf("protected mailbox exposed: %v %v", panels, err)
 	}
 }

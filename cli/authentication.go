@@ -12,6 +12,7 @@ import (
 	"github.com/arran4/gocdm/auth"
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 )
 
 type authenticationServices struct {
@@ -30,6 +31,15 @@ func newAuthenticationServices() authenticationServices {
 				return auth.NewConsoleConversation(streams.In, streams.Out, streams.Err, auth.ConversationContext{Context: ctx})
 			}
 			options := []any{dialog.ContextOption{Context: ctx}, request.health.dialogOption(), dialog.LoginStatusOption{Fields: cfg.LoginStatus}}
+			if stage := cfg.Dashboard.Stage(dashboard.Login); stage.Configured {
+				modules, err := cfg.Dashboard.Resolve(dashboard.Login, dashboard.Builtins())
+				if err != nil {
+					return nil, err
+				}
+				options = append(options, dialog.DashboardOption{Enabled: true, Mode: stage.Mode, Collect: func(ctx context.Context) []dashboard.Panel {
+					return dashboard.Collect(ctx, modules, dialog.HostDashboardSource())
+				}})
+			}
 			if os.Geteuid() == 0 && cfg.DialogRC != "" {
 				theme, err := readTheme(cfg.DialogRC, trustedConfigFiles{})
 				if err != nil {

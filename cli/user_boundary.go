@@ -17,6 +17,7 @@ import (
 	"github.com/arran4/gocdm/cmd"
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"github.com/arran4/gocdm/session"
 	"github.com/arran4/gocdm/x11"
 )
@@ -32,11 +33,19 @@ type userSelectionRequest struct {
 }
 
 type userSelectionData struct {
-	Config   config.Config
-	Theme    *dialog.DialogRC
-	State    config.State
-	Sessions []session.Session
-	MOTD     motdPreview
+	Config            config.Config
+	Theme             *dialog.DialogRC
+	State             config.State
+	Sessions          []session.Session
+	MOTD              motdPreview
+	DashboardPanels   []dashboard.Panel
+	SelectionBriefing string
+	OverflowPanels    []dashboard.Panel
+}
+
+type userDashboardRequest struct {
+	Account config.AccountInfo
+	Config  dashboard.Config
 }
 
 type userLaunchRequest struct {
@@ -64,6 +73,21 @@ func InternalUserOperation() (int, bool) {
 				data, err = collectUserSelection(request, os.Stderr)
 				if err == nil {
 					err = json.NewEncoder(os.Stdout).Encode(data)
+				}
+			}
+		}
+	case "dashboard":
+		var request userDashboardRequest
+		if err = decodeUserPayload(os.Stdin, &request); err == nil {
+			if err = verifyUserIdentity(request.Account); err == nil {
+				var modules []dashboard.Resolved
+				modules, err = request.Config.Resolve(dashboard.Selection, dashboard.Builtins())
+				if err == nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+					source := dialog.HostDashboardSource()
+					source.Account, source.Home = request.Account.Username, request.Account.HomeDir
+					err = json.NewEncoder(os.Stdout).Encode(dashboard.Collect(ctx, modules, source))
+					cancel()
 				}
 			}
 		}
@@ -175,9 +199,59 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 	if err != nil {
 		return userSelectionData{}, err
 	}
+	// All configured post-auth collectors run here, under verified user
+	// credentials, rather than interpreting user configuration in the supervisor.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	registry := dashboard.Builtins()
+	selectionModules, err := cfg.Dashboard.Resolve(dashboard.Selection, registry)
+	if err != nil {
+		return userSelectionData{}, err
+	}
+	overflowModules, err := cfg.Dashboard.Resolve(dashboard.Overflow, registry)
+	if err != nil {
+		return userSelectionData{}, err
+	}
+	source := dialog.HostDashboardSource()
+	source.Account, source.Home = account.Username, account.HomeDir
+	selectionBriefing := cfg.LoginBriefing
+	if cfg.Dashboard.Stage(dashboard.Selection).Configured {
+		var fields []string
+		for _, m := range selectionModules {
+			if m.Definition.Presentation != "" && !slices.Contains(fields, m.Definition.Presentation) {
+				fields = append(fields, m.Definition.Presentation)
+			}
+		}
+		selectionBriefing = strings.Join(fields, " ")
+	}
+	fields := strings.Fields(selectionBriefing)
+	for _, m := range overflowModules {
+		if m.Definition.Presentation != "" && !slices.Contains(fields, m.Definition.Presentation) {
+			fields = append(fields, m.Definition.Presentation)
+		}
+	}
+	if len(fields) > 1 {
+		fields = slices.DeleteFunc(fields, func(s string) bool { return s == "none" })
+	}
+	cfg.LoginBriefing = strings.Join(fields, " ")
+	// A stalled optional collector must not prevent session selection. This
+	// is a short-lived user helper; a blocked reader dies with the process.
+	type snapshots struct{ selection, overflow []dashboard.Panel }
+	collected := make(chan snapshots, 1)
+	go func() {
+		collected <- snapshots{dashboard.Collect(ctx, selectionModules, source), dashboard.Collect(ctx, overflowModules, source)}
+	}()
+	var panels snapshots
+	select {
+	case panels = <-collected:
+	case <-ctx.Done():
+	}
 	return userSelectionData{
 		Config: *cfg, State: state, Sessions: sessions, Theme: theme,
-		MOTD: previewLoginMOTD(account, cfg, request.BriefingStateHome),
+		MOTD:              previewLoginMOTD(account, cfg, request.BriefingStateHome),
+		DashboardPanels:   panels.selection,
+		SelectionBriefing: selectionBriefing,
+		OverflowPanels:    panels.overflow,
 	}, nil
 }
 
@@ -272,17 +346,37 @@ func chooseAuthenticatedSession(ctx context.Context, request Selection, cfg *con
 	// configuration already loaded by the supervisor sets privileged VT policy.
 	data.Config.Display, data.Config.XTTY, data.Config.LockTTY = cfg.Display, cfg.XTTY, cfg.LockTTY
 	var receipt briefingReceipt
+	var dashboardResult dialog.DashboardResult
 	choice, err := presentSession(ctx, request, &data.Config, &data.State, data.Sessions, account.HomeDir,
 		func(ctx context.Context, title string, names, details []string, start, index int, _ string, version string) (int, error) {
-			briefing, result := menuLoginBriefing(*account, &data.Config, data.Sessions, data.MOTD)
+			menuConfig := data.Config
+			menuConfig.LoginBriefing = data.SelectionBriefing
+			briefing, result := menuLoginBriefing(*account, &menuConfig, data.Sessions, data.MOTD)
+			stage := data.Config.Dashboard.Stage(dashboard.Selection)
+			option := dialog.DashboardOption{Enabled: stage.Configured, Mode: stage.Mode, Panels: data.DashboardPanels, Result: &dashboardResult}
+			if stage.Configured && len(stage.Modules) > 0 {
+				option.Collect = func(ctx context.Context) []dashboard.Panel {
+					panels, err := readAuthenticatedDashboard(ctx, userDashboardRequest{Account: *account, Config: data.Config.Dashboard})
+					if err != nil {
+						return data.DashboardPanels
+					}
+					return panels
+				}
+			}
 			selected, err := dialog.ShowMenu(title, names, details, start, index, "", version,
-				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme}, request.health.dialogOption(), briefing)
+				dialog.ContextOption{Context: ctx}, dialog.ThemeOption{Theme: data.Theme}, request.health.dialogOption(), briefing,
+				option)
 			if err == nil && result.Shown {
-				receipt = makeBriefingReceipt(&data.Config, data.MOTD, result.DismissMOTD)
+				receipt = visibleBriefingReceipt(&menuConfig, data.MOTD, *result)
 			}
 			return selected, err
 		})
 	choice.Briefing = receipt
+	for _, panel := range data.OverflowPanels {
+		if !dashboardResult.Shown[panel.Key] {
+			choice.DashboardOverflow = append(choice.DashboardOverflow, panel)
+		}
+	}
 	return choice, err
 }
 

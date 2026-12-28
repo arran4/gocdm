@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"github.com/arran4/gocdm/internal/dashboard"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -11,7 +12,8 @@ import (
 // Dismissal only applies to this optional MOTD and is committed by the caller
 // after Continue. Cancel must not start the selected session.
 func ShowLoginBriefing(lines []string, canDismiss bool, opts ...any) (bool, error) {
-	if len(lines) == 0 {
+	opt := findDashboard(opts)
+	if len(lines) == 0 && (!opt.Enabled || len(opt.Panels) == 0) {
 		return false, nil
 	}
 	app, theme, ctx, err := newDialog("", opts)
@@ -55,7 +57,39 @@ func ShowLoginBriefing(lines []string, canDismiss bool, opts ...any) (bool, erro
 	applyLoginTheme(app, form, root, body, version, theme)
 	panel.SetBackgroundColor(form.GetBackgroundColor())
 	body.SetBackgroundColor(form.GetBackgroundColor())
-	if err := runDialog(app, root, ctx); err != nil {
+	var surface tview.Primitive = root
+	var refresh dialogRefresh
+	if opt.Enabled {
+		column := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(nil, 0, 1, false).AddItem(panel, 8, 0, true).AddItem(nil, 0, 1, false)
+		root = tview.NewFlex().AddItem(nil, 0, 1, false).AddItem(column, 60, 0, true).AddItem(nil, 0, 1, false)
+		root.SetBackgroundColor(form.GetBackgroundColor())
+		frame := newDashboardFrame(ctx, root, panel, 0, opt)
+		surface, refresh = frame, frame.refresh()
+		paint := app.GetBeforeDrawFunc()
+		app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+			if paint != nil && paint(screen) {
+				return true
+			}
+			w, h := screen.Size()
+			pw, ph := min(60, w), min(h, max(8, controls+5))
+			root.ResizeItem(column, pw, 0)
+			column.ResizeItem(panel, ph, 0)
+			central := dashboard.Rect{X: (w - pw) / 2, Y: (h - ph) / 2, W: pw, H: ph}
+			_, unused := dashboard.Pack(dashboard.Rect{W: w, H: h}, central, measuredPanels(opt.Panels), opt.Mode)
+			content := append([]string(nil), lines...)
+			for _, p := range unused {
+				content = append(content, p.Title+"\n"+p.Text())
+			}
+			if len(content) == 0 {
+				content = append(content, "Remaining dashboard modules")
+			}
+			if text := strings.Join(content, "\n\n"); text != body.GetText(false) {
+				body.SetText(text)
+			}
+			return false
+		})
+	}
+	if err := runDialog(app, surface, ctx, refresh); err != nil {
 		return false, err
 	}
 	if !continued {
