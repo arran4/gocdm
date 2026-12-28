@@ -35,6 +35,28 @@ service with its expected root credentials. Configuration and theme files read
 before login must live in a root-controlled directory and be regular root-owned
 files without symlink components or group/other write permissions.
 
+## Desktop data paths on systemd
+
+For a direct graphical login on Linux, GoCDM uses the authenticated user's
+existing systemd manager data search paths, when available, before starting the
+desktop. The manager's `XDG_DATA_DIRS` order is retained, followed by any
+distinct absolute paths supplied by PAM. This lets distribution environment
+generators contribute desktop entries and icons without GoCDM having to know
+which packages provide them. Only this variable is used; identity and other
+session variables remain under the existing PAM and session policy. The
+optional read-only lookup uses the distribution's `busctl` tool. If the
+manager or tool is unavailable, or its paths are invalid, the environment is
+left unchanged.
+
+An already running or lingering user manager can have an older override from
+a previous session. GoCDM does not reset or mutate that manager. To diagnose
+missing application icons, compare `printenv XDG_DATA_DIRS` with
+`systemctl --user show-environment | grep '^XDG_DATA_DIRS='` in the affected
+user session. Correct a confirmed stale override once with
+`systemctl --user unset-environment XDG_DATA_DIRS` as that user. Existing
+desktop processes retain their environment, so test a new graphical login.
+Do not use this as a recurring login step.
+
 ## Use a spare systemd VT
 
 Choose an unused VT, such as tty2. Save any existing local override first. From the
