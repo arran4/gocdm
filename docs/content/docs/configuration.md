@@ -131,17 +131,25 @@ belong in the authenticated PAM/session policy, not the pre-login display.
 Set `loginbriefing="greeting session motd"` in `/etc/gocdmrc` or the
 authenticated user's GoCDM configuration. Omit unwanted sections, or use
 `loginbriefing=none` (the default) to skip the briefing. The screen is shown
-only for authenticated non-root direct console logins, after PAM/session setup
-and before starting the selected session. It is separate from PAM prompts and
-notices and never hides them. Unavailable or empty sections are omitted.
+only for authenticated non-root direct console logins. When the terminal
+has enough room, the welcome appears alongside the session picker (or above it
+on a taller, narrower terminal). The selected-session text follows the highlighted
+session. On small terminals, with long messages, or when a single session is
+selected automatically, the separate briefing appears after PAM/session setup
+and before launch. It is separate from PAM prompts and notices and never hides
+them. Unavailable or empty sections are omitted.
 Current sections show the account name, the selected session (when known), and
 the readable static `/etc/motd`. Last-login and mailbox data are left to PAM
 or the session rather than guessed by GoCDM.
 
-Use Page Up/Page Down to scroll and Ctrl+L to repaint. Continue starts the
-selected session; Cancel returns without starting it. Select **Hide MOTD
-until it changes** and then Continue to acknowledge the exact bytes of that
-file for your account. Changed content is displayed again. GoCDM stores only
+In the combined view, use the session picker normally and press H to toggle
+**Hide MOTD until it changes** when offered. Enter confirms the highlighted
+session and the preference. The separate briefing supports Page Up/Page Down
+to scroll, Continue to start the session, and the same optional acknowledgement.
+Ctrl+L repaints either view; Escape/Cancel does not start a session or save
+an acknowledgement. If PAM changes the state location or the MOTD content
+changes after selection, the current notice is presented separately rather than
+acknowledging stale content. GoCDM stores only
 the digest in a private directory under absolute `XDG_STATE_HOME`, or under
 `~/.local/state/gocdm` when XDG state is unset or relative. The state must be
 writable safely under the authenticated account; otherwise the MOTD remains

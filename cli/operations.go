@@ -46,9 +46,10 @@ type SessionContext struct{ Context context.Context }
 
 // SessionChoice is the selected session and the configuration used to select it.
 type SessionChoice struct {
-	Config  *config.Config
-	Session session.Session
-	Home    string
+	Config   *config.Config
+	Session  session.Session
+	Home     string
+	Briefing briefingReceipt
 }
 
 func loadInvocationConfig(request Selection, mode OperatingMode) (*config.Config, error) {

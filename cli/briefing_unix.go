@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -81,6 +82,52 @@ func runLoginBriefing(request userLaunchRequest) error {
 	})
 }
 
+// Preview static MOTD using the provisional authenticated PAM environment.
+// An unavailable snapshot leaves MOTD entirely to the post-PAM briefing.
+func previewLoginMOTD(account config.AccountInfo, cfg *config.Config, stateHome *string) motdPreview {
+	if stateHome == nil || account.UID <= 0 || account.UID != os.Geteuid() || !slices.Contains(strings.Fields(cfg.LoginBriefing), "motd") {
+		return motdPreview{}
+	}
+	return prepareLoginMOTD(account, *stateHome, hostBriefingFiles{}, openDiskBriefingState)
+}
+
+func prepareLoginMOTD(account config.AccountInfo, xdg string, files fs.FS, openState func(string, string, int) (briefingState, error)) motdPreview {
+	display, digest := readDisplayMOTD(files)
+	if display == "" {
+		return motdPreview{}
+	}
+	state, _ := openState(account.HomeDir, xdg, account.UID)
+	if state != nil {
+		defer state.close()
+		if state.read() == digest {
+			return motdPreview{}
+		}
+	}
+	return motdPreview{Text: display, Digest: digest, StateHome: briefingStateHome(account.HomeDir, xdg), CanDismiss: state != nil}
+}
+
+func readDisplayMOTD(files fs.FS) (string, string) {
+	raw := readBriefingMOTD(files)
+	if raw == nil {
+		return "", ""
+	}
+	display := strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return -1
+		default:
+			return r
+		}
+	}, strings.ToValidUTF8(string(raw), "�")))
+	if display == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256(raw)
+	return display, hex.EncodeToString(sum[:])
+}
+
 func showAuthenticatedBriefing(request userLaunchRequest, deps briefingDependencies) error {
 	cfg := request.Choice.Config
 	var lines []string
@@ -94,36 +141,38 @@ func showAuthenticatedBriefing(request userLaunchRequest, deps briefingDependenc
 	for _, field := range strings.Fields(cfg.LoginBriefing) {
 		switch field {
 		case "greeting":
+			if request.Choice.Briefing.Greeting {
+				continue
+			}
 			if name := strings.TrimSpace(safeMenuText(request.Account.Username)); name != "" {
 				lines = append(lines, "Signed in as "+name+".")
 			}
 		case "session":
+			if request.Choice.Briefing.Session {
+				continue
+			}
 			if name := strings.TrimSpace(safeMenuText(request.Choice.Session.Name)); name != "" {
 				lines = append(lines, "Selected session: "+name)
 			}
 		case "motd":
-			raw := readBriefingMOTD(deps.files)
-			if raw == nil {
-				continue
-			}
-			display := strings.TrimSpace(strings.Map(func(r rune) rune {
-				switch {
-				case r == '\n' || r == '\t':
-					return r
-				case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-					return -1
-				default:
-					return r
-				}
-			}, strings.ToValidUTF8(string(raw), "�")))
+			display, currentDigest := readDisplayMOTD(deps.files)
 			if display == "" {
 				continue
 			}
-			sum := sha256.Sum256(raw)
-			digest = hex.EncodeToString(sum[:])
+			digest = currentDigest
 			env := config.EnvSliceToMap(request.Environment)
 			state, _ = deps.openState(request.Account.HomeDir, env["XDG_STATE_HOME"], request.Account.UID)
 			if state != nil && state.read() == digest {
+				digest = ""
+				continue
+			}
+			receipt := request.Choice.Briefing
+			if receipt.MOTDDigest == digest && receipt.MOTDStateHome == briefingStateHome(request.Account.HomeDir, env["XDG_STATE_HOME"]) {
+				if receipt.DismissMOTD {
+					if state == nil || state.write(digest) != nil {
+						fmt.Fprintln(deps.warnings, "Warning: could not save MOTD preference; the message may appear next time.")
+					}
+				}
 				digest = ""
 				continue
 			}

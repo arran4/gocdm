@@ -35,14 +35,15 @@ func saveInternalState(home, sessionName, sessionID, uidText string) error {
 // Selection contains the application inputs after command parsing.
 // ConsoleLogin selects the line-oriented adapter; the default uses the TUI.
 type Selection struct {
-	ConfigPath   string
-	Mode         ModeSelection
-	DryRun       bool
-	ForceMenu    bool
-	ConsoleLogin bool
-	PAMService   string
-	DebugEnv     bool
-	health       *healthReport
+	ConfigPath        string
+	Mode              ModeSelection
+	DryRun            bool
+	ForceMenu         bool
+	ConsoleLogin      bool
+	PAMService        string
+	DebugEnv          bool
+	health            *healthReport
+	briefingStateHome *string
 }
 
 // RunSession selects and launches a session. Parsing and process exit belong to
@@ -161,6 +162,14 @@ func RunSession(request Selection, opts ...any) (result error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// PAM may change its environment when the selected session opens. This
+	// snapshot is provisional; the launch helper verifies the final state.
+	if mode == ModeGettyLogin && systemPAM && !request.DryRun && transaction != nil && account != nil && account.UID > 0 {
+		if environment, envErr := transaction.Env(); envErr == nil {
+			stateHome := config.EnvSliceToMap(environment)["XDG_STATE_HOME"]
+			request.briefingStateHome = &stateHome
+		}
 	}
 	chosen, err := selectSession(ctx, request, mode, cfg, account, streams)
 	if err != nil {
