@@ -13,6 +13,7 @@ import (
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
 	"github.com/arran4/gocdm/internal/dashboard"
+	"github.com/arran4/gocdm/internal/dashboard/builtins"
 )
 
 type authenticationServices struct {
@@ -32,7 +33,7 @@ func newAuthenticationServices() authenticationServices {
 			}
 			options := []any{dialog.ContextOption{Context: ctx}, request.health.dialogOption(), dialog.LoginStatusOption{Fields: cfg.LoginStatus}}
 			if stage := cfg.Dashboard.Stage(dashboard.Login); stage.Configured {
-				modules, err := cfg.Dashboard.Resolve(dashboard.Login, dashboard.Builtins())
+				modules, err := cfg.Dashboard.Resolve(dashboard.Login, builtins.Registry())
 				if err != nil {
 					return nil, err
 				}

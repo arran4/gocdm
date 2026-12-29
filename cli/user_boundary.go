@@ -18,6 +18,7 @@ import (
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
 	"github.com/arran4/gocdm/internal/dashboard"
+	"github.com/arran4/gocdm/internal/dashboard/builtins"
 	"github.com/arran4/gocdm/session"
 	"github.com/arran4/gocdm/x11"
 )
@@ -81,7 +82,7 @@ func InternalUserOperation() (int, bool) {
 		if err = decodeUserPayload(os.Stdin, &request); err == nil {
 			if err = verifyUserIdentity(request.Account); err == nil {
 				var modules []dashboard.Resolved
-				modules, err = request.Config.Resolve(dashboard.Selection, dashboard.Builtins())
+				modules, err = request.Config.Resolve(dashboard.Selection, builtins.Registry())
 				if err == nil {
 					ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 					source := dialog.HostDashboardSource()
@@ -203,7 +204,7 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 	// credentials, rather than interpreting user configuration in the supervisor.
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	registry := dashboard.Builtins()
+	registry := builtins.Registry()
 	selectionModules, err := cfg.Dashboard.Resolve(dashboard.Selection, registry)
 	if err != nil {
 		return userSelectionData{}, err
