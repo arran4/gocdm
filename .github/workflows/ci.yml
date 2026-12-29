@@ -82,9 +82,13 @@ jobs:
           [[ "$MODE" == release-patch || "$MODE" == release-minor || "$MODE" == release-major ]]
       - id: decide
         shell: bash
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          MODE: ${{ inputs.mode }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.action }}" == "closed" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$EVENT_ACTION" == closed ]]; then
             echo "run_code_checks=false" >> "$GITHUB_OUTPUT"
             echo "run_build=false" >> "$GITHUB_OUTPUT"
             echo "run_release=false" >> "$GITHUB_OUTPUT"
@@ -93,13 +97,15 @@ jobs:
 
           echo "run_code_checks=true" >> "$GITHUB_OUTPUT"
 
-          if [[ "${{ github.ref }}" == refs/tags/* || ("${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.mode }}" != "lint-fix") || ("${{ github.event_name }}" == "schedule" && "${{ github.event.schedule }}" == "17 3 1 * *") ]]; then
+          # A published release also has a tag ref. Only tag pushes take
+          # the tag-triggered build/release path.
+          if [[ ("$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/*) || ("$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" != lint-fix) || ("$GITHUB_EVENT_NAME" == schedule && "$EVENT_SCHEDULE" == "17 3 1 * *") ]]; then
             echo "run_build=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_build=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [[ "${{ github.ref }}" == refs/tags/v* || ("${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.mode }}" == release-*) ]]; then
+          if [[ ("$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v*) || ("$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == release-*) ]]; then
             echo "run_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_release=false" >> "$GITHUB_OUTPUT"
@@ -272,6 +278,9 @@ jobs:
       - name: Install libpam0g-dev
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
+      - name: Verify release event routing
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/test-release-routing.sh
       - name: Test
         run: |
           go test -race ./...
