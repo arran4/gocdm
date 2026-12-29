@@ -155,3 +155,59 @@ the digest in a private directory under absolute `XDG_STATE_HOME`, or under
 writable safely under the authenticated account; otherwise the MOTD remains
 visible and acknowledgement is unavailable. PAM-provided MOTD notices are
 unaffected, even if they repeat the same content.
+
+### Dashboard modules
+
+The existing `loginstatus` and `loginbriefing` settings retain their behaviour
+unless you configure the corresponding dashboard stage. Put machine defaults
+in `/etc/gocdmrc`; a user's existing configuration may override dashboard
+stages and named instances. Only the system configuration is read before
+authentication. The default layout is `best-fit` (balanced spacing around the
+central control); use `compact` for leading-edge packing, globally or per stage.
+
+```ini
+dashboard.layout=best-fit
+dashboard.login="clock os cpu.chart.v1 load battery temperatures storage services"
+dashboard.selection="clock greeting session motd cpu.chart.v1 mail last-login last-logins journal"
+dashboard.overflow="motd last-logins journal"
+dashboard.selection.layout=best-fit
+
+dashboard.module.temperatures="temperature.numeric.v1 coretemp"
+dashboard.module.storage="disk.numeric.v1 / /home"
+dashboard.module.services="service.status.v1 httpd.service cups.service"
+```
+
+Stage lists enable modules; omit a name to turn it off, or use `none` for an
+empty stage. Provider IDs are stable, with short aliases for common variants.
+A named instance can use the same provider repeatedly with different arguments.
+Only configured values that fit are drawn, without overlapping the login or
+session selector. On selection, Enter selects the session and a visible MOTD
+needs no separate confirmation. If the message cannot fit, the existing
+post-selection briefing preserves it; a changed MOTD or state location is
+checked again under the authenticated account. The optional overflow list
+shows explicitly selected modules not visible at selection, including
+scrollable text if a small terminal cannot fit the remaining tiles.
+
+| Provider | Arguments / output |
+| --- | --- |
+| `clock.v1`, `os.v1`, `uptime.v1`, `battery.v1` | None; local system information |
+| `network.link.v1`, `network.ssid.v1` | None; link or explicitly requested Wi-Fi SSID |
+| `cpu.numeric.v1`, `cpu.chart.v1` | None; sampled aggregate utilization, number or bar |
+| `load.numeric.v1` | None; one/five/fifteen-minute load |
+| `temperature.numeric.v1` | Optional hwmon chip or chip.sensor names, e.g. `coretemp.temp1` |
+| `disk.numeric.v1` | Absolute paths (default `/`); usage percentage |
+| `service.status.v1` | systemd unit names; read-only status |
+| `greeting.v1`, `session.v1`, `motd.v1` | Authenticated welcome, selected session, static MOTD |
+| `mail.local.v1` | Authenticated local Maildir new count or spool presence |
+| `last-login.v1`, `last-logins.v1` | Authenticated account's most recent or up to five login records |
+| `journal.kernel.v1`, `journal.system.v1` | Bounded recent kernel or general journal messages readable by the authenticated user |
+
+Machine data refreshes periodically. Post-authentication refresh uses the
+same credential-checked user helper instead of interpreting user-defined
+paths in the privileged supervisor. Unsupported hardware, unreadable mail
+or login records, missing tools and inaccessible journal data are omitted.
+No arbitrary commands are executed from configuration. The journal panels
+read existing logging data, not raw bytes written directly to a VT. If
+console messages cause repaint problems, configure journald/kernel console
+forwarding through the normal system policy; GoCDM does not change that
+system-wide policy or promise to capture arbitrary console writes.

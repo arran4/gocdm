@@ -99,9 +99,17 @@ func (conversation *Conversation) show(prompt *auth.Prompt, notices []auth.Notic
 		return event
 	})
 	diagnostics := findDiagnostics(conversation.options)
-	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil, diagnostics)
-	refresh := addLoginStatus(ctx, app, root, conversation.options)
-	if err := runDialog(app, diagnostics.bind(app, root, theme), ctx, refresh); err != nil {
+	var control tview.Primitive
+	root := conversationLayout(app, theme, conversation.title, conversation.version, message, form, messageText, prompt != nil, diagnostics, func(p tview.Primitive) { control = p })
+	var surface tview.Primitive = root
+	var refresh dialogRefresh
+	if opt := findDashboard(conversation.options); opt.Enabled {
+		frame := newDashboardFrame(ctx, root, control, 1, opt)
+		surface, refresh = frame, frame.refresh()
+	} else {
+		refresh = addLoginStatus(ctx, app, root, conversation.options)
+	}
+	if err := runDialog(app, diagnostics.bind(app, surface, theme), ctx, refresh); err != nil {
 		if field != nil {
 			field.SetText("")
 		}
@@ -132,7 +140,7 @@ func conversationText(prompt *auth.Prompt, notices []auth.Notice) string {
 	return strings.Join(lines, "\n")
 }
 
-func conversationLayout(app *tview.Application, theme *DialogRC, title, version string, message *tview.TextView, form *tview.Form, text string, hasPrompt bool, diagnostics *Diagnostics) *tview.Flex {
+func conversationLayout(app *tview.Application, theme *DialogRC, title, version string, message *tview.TextView, form *tview.Form, text string, hasPrompt bool, diagnostics *Diagnostics, observe ...func(tview.Primitive)) *tview.Flex {
 	panel := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(message, 1, 0, false).
 		AddItem(form, 1, 0, true)
@@ -142,6 +150,9 @@ func conversationLayout(app *tview.Application, theme *DialogRC, title, version 
 		panel.AddItem(indicator, 1, 0, false)
 	}
 	panel.SetBorder(true).SetTitle(" " + tview.Escape(title) + " ")
+	if len(observe) > 0 {
+		observe[0](panel)
+	}
 	center := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 0, 1, false).AddItem(panel, 1, 0, true).AddItem(nil, 0, 1, false)
 	row := tview.NewFlex().

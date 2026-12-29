@@ -7,6 +7,7 @@ import (
 
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"github.com/arran4/gocdm/session"
 )
 
@@ -41,6 +42,36 @@ func menuLoginBriefing(account config.AccountInfo, cfg *config.Config, sessions 
 	return dialog.MenuBriefingOption{
 		Result:         result,
 		CanDismissMOTD: motd.Text != "" && motd.CanDismiss,
+		Panels: func(index int) []dashboard.Panel {
+			var panels []dashboard.Panel
+			for _, field := range fields {
+				var title, text string
+				switch field {
+				case "greeting":
+					title = "Welcome"
+					if name := strings.TrimSpace(safeMenuText(account.Username)); name != "" {
+						text = "Signed in as " + name + "."
+					}
+				case "session":
+					title = "Session"
+					if index >= 0 && index < len(sessions) {
+						text = strings.TrimSpace(safeMenuText(sessions[index].Name))
+					}
+				case "motd":
+					title = "Message of the day"
+					text = motd.Text
+				}
+				if text != "" {
+					lines := strings.Split(text, "\n")
+					width := max(16, len(title)+4)
+					for _, line := range lines {
+						width = max(width, len([]rune(line))+4)
+					}
+					panels = append(panels, dashboard.Panel{Key: "@" + field, Title: title, Lines: lines, Width: width, Height: len(lines) + 2})
+				}
+			}
+			return panels
+		},
 		Text: func(index int) string {
 			var lines []string
 			for _, field := range fields {
@@ -73,4 +104,18 @@ func makeBriefingReceipt(cfg *config.Config, motd motdPreview, dismiss bool) bri
 		MOTDDigest: motd.Digest, MOTDStateHome: motd.StateHome,
 		DismissMOTD: motd.CanDismiss && dismiss,
 	}
+}
+
+func visibleBriefingReceipt(cfg *config.Config, motd motdPreview, result dialog.MenuBriefingResult) briefingReceipt {
+	receipt := makeBriefingReceipt(cfg, motd, result.DismissMOTD)
+	if result.Displayed != nil {
+		receipt.Greeting = receipt.Greeting && result.Displayed["greeting"]
+		receipt.Session = receipt.Session && result.Displayed["session"]
+		if !result.Displayed["motd"] {
+			receipt.MOTDDigest = ""
+			receipt.MOTDStateHome = ""
+			receipt.DismissMOTD = false
+		}
+	}
+	return receipt
 }

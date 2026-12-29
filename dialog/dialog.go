@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"fmt"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -69,6 +70,8 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 
 	height := min(len(options)+4, 20)
 	briefing := findMenuBriefing(opts)
+	dashboardOpt := findDashboard(opts)
+	var frame *dashboardFrame
 	content := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(list, 0, 1, true)
 	welcome := tview.NewTextView().SetWordWrap(true).SetScrollable(false)
 	welcome.SetBorder(true).SetTitle(" Welcome ").SetBorderPadding(0, 0, 1, 1)
@@ -125,6 +128,9 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		}
 		width, heightLimit := screen.Size()
 		text := briefing.text(list.GetCurrentItem(), dismiss)
+		if dashboardOpt.Enabled {
+			text = ""
+		}
 		if width != lastWidth || heightLimit != lastHeight || text != lastText {
 			lastWidth, lastHeight, lastText = width, heightLimit, text
 			layout := preferredMenuLayout(width, max(0, heightLimit-footerRows), height, text)
@@ -151,14 +157,53 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		return false
 	})
 
-	menuPages := tview.NewPages().AddPage("menu", rootFlex, true, true)
+	var surface tview.Primitive = rootFlex
+	var refresh dialogRefresh
+	if dashboardOpt.Enabled {
+		frame = newDashboardFrame(ctx, rootFlex, list, footerRows, dashboardOpt)
+		frame.extra = func() []dashboard.Panel {
+			if briefing.Panels != nil {
+				return briefing.Panels(list.GetCurrentItem())
+			}
+			if briefing.Text == nil {
+				return nil
+			}
+			text := briefing.Text(list.GetCurrentItem())
+			if text == "" {
+				return nil
+			}
+			lines := strings.Split(text, "\n")
+			w := 20
+			for _, line := range lines {
+				w = max(w, tview.TaggedStringWidth(tview.Escape(line))+4)
+			}
+			return []dashboard.Panel{{Key: "@welcome", Title: "Welcome", Lines: lines, Width: w, Height: len(lines) + 2}}
+		}
+		surface, refresh = frame, frame.refresh()
+	}
+	menuPages := tview.NewPages().AddPage("menu", surface, true, true)
 
 	var selectedIdx = -1
 	var selectionError error
 
 	list.SetSelectedFunc(func(index int, mainText string, secondaryText string, shortcut rune) {
 		selectedIdx = index
-		if briefing.Result != nil && visible {
+		if frame != nil {
+			if dashboardOpt.Result != nil {
+				dashboardOpt.Result.Shown = frame.shown
+			}
+			if briefing.Result != nil {
+				fields := map[string]bool{}
+				for _, field := range []string{"greeting", "session", "motd"} {
+					if frame.shown["@"+field] {
+						fields[field] = true
+					}
+				}
+				if len(fields) > 0 || frame.shown["@welcome"] {
+					*briefing.Result = MenuBriefingResult{Shown: true, Displayed: fields}
+				}
+			}
+		} else if briefing.Result != nil && visible {
 			*briefing.Result = MenuBriefingResult{Shown: true, DismissMOTD: dismiss}
 		}
 		app.Stop()
@@ -193,7 +238,7 @@ func ShowMenu(title string, options []string, details []string, startIdx int, de
 		return event
 	})
 
-	err = runDialog(app, diagnostics.bind(app, menuPages, rc), ctx)
+	err = runDialog(app, diagnostics.bind(app, menuPages, rc), ctx, refresh)
 
 	if err != nil {
 		return -1, err

@@ -10,6 +10,7 @@ import (
 
 	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/dialog"
+	"github.com/arran4/gocdm/internal/dashboard"
 )
 
 type regularConfigFiles struct{}
@@ -36,4 +37,8 @@ func userConfig(string, *config.Config) (*config.Config, error) {
 
 func prepareTTYForInput(*config.AccountInfo, io.Reader) (TTYCleanup, string, error) {
 	return nil, "", fmt.Errorf("direct login is unavailable")
+}
+
+func readAuthenticatedDashboard(context.Context, userDashboardRequest) ([]dashboard.Panel, error) {
+	return nil, fmt.Errorf("direct login is unavailable")
 }

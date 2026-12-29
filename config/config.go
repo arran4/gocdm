@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"github.com/arran4/gocdm/internal/commandline"
+	"github.com/arran4/gocdm/internal/dashboard"
 	"github.com/arran4/gocdm/session"
 	"io"
 	"strconv"
@@ -20,6 +21,7 @@ type Config struct {
 	DialogRC           string
 	LoginStatus        string
 	LoginBriefing      string
+	Dashboard          dashboard.Config
 	CountFrom          int
 	Display            int
 	XTTY               string // "keep" or an absolute VT number
@@ -50,6 +52,12 @@ func parseConfigReader(r io.Reader, cfg *Config) error {
 		}
 		key := strings.TrimSpace(parts[0])
 		value := strings.TrimSpace(parts[1])
+		if strings.HasPrefix(key, "dashboard.") {
+			if err := cfg.Dashboard.Set(key, trimShellQuotes(value)); err != nil {
+				return fmt.Errorf("config line %d (%s): %w", lineNo, key, err)
+			}
+			continue
+		}
 		switch key {
 		case "dialogrc":
 			cfg.DialogRC = trimShellQuotes(value)
