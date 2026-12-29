@@ -180,6 +180,34 @@ dashboard.module.services="service.status.v1 httpd.service cups.service"
 Stage lists enable modules; omit a name to turn it off, or use `none` for an
 empty stage. Provider IDs are stable, with short aliases for common variants.
 A named instance can use the same provider repeatedly with different arguments.
+
+For different arguments on each stage, list the provider ID directly:
+
+```ini
+dashboard.login="clock os service.status.v1"
+dashboard.login.module.service.status.v1="httpd.service"
+dashboard.selection="clock greeting service.status.v1"
+dashboard.selection.module.service.status.v1="cups.service"
+```
+
+`dashboard.<stage>.module.<name>` supplies only arguments, using the exact
+name in that stage's list. This also works for aliases and globally named
+instances. The stage arguments replace (not append to) the global instance
+arguments; an explicit `""` clears them if the provider accepts no arguments.
+Without a stage override the global instance arguments or provider defaults
+apply. A stage override does not enable a module or change its provider. A
+stage argument key may remain when the corresponding module is removed from
+the list; it is still validated. For overflow, a panel shown at selection is
+skipped only if its name and arguments match.
+
+A sparse authenticated user's configuration can replace just a selection or
+overflow argument key; other dashboard settings inherit the system values.
+Before authentication, only machine configuration is used. Account-only
+providers remain unavailable on login regardless of their arguments. The
+named-instance syntax above also remains supported for configurations used
+with earlier GoCDM versions; for different services per stage in those
+versions, define two global instances and list the desired one per stage.
+
 Only configured values that fit are drawn, without overlapping the login or
 session selector. On selection, Enter selects the session and a visible MOTD
 needs no separate confirmation. If the message cannot fit, the existing
