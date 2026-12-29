@@ -15,6 +15,30 @@ Run normal PAM and nopam tests and race detection when changing application code
 Real filesystem/OS tests must use isolated temporary environments; use embedded
 `testdata` fixtures for multiline Go test input.
 
+## Dashboard providers
+
+Each bundled dashboard module has a package under
+`internal/dashboard/modules/`. Variants using the same collector are registered
+together (for example, the CPU number and chart share the CPU sampler). To add
+a module:
+
+1. Create a provider package named for the module. Its `init` calls
+   `dashboard.MustRegister` with a stable versioned ID, a definition, and any
+   short aliases. Duplicate IDs or aliases fail startup.
+2. Add a blank import in `internal/dashboard/builtins/builtins.go` so every
+   GoCDM entry point loads the same catalogue.
+3. Validate arguments without doing I/O; collect via the injected
+   `dashboard.Source` only when the configured stage requests the module.
+   Set `AccountOnly` for private information so login validation rejects it
+   and collection waits for the authenticated account boundary. Registration
+   must not read the host, start processes, or do other runtime work. The
+   greeting, selected-session and MOTD modules register presentation adapters
+   for the existing authenticated briefing flow, which retains its receipt and
+   acknowledgement handling.
+4. Add fixture tests and document the module's stable ID and options in
+   [Configuration]({{< relref "configuration" >}}). The bundled catalogue test
+   checks every provider and alias.
+
 ## Preview the website
 
 Use **Hugo extended 0.171.0**, the version pinned by the documentation workflow:

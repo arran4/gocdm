@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"github.com/arran4/gocdm/internal/dashboard"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/arran4/gocdm/internal/dashboard"
+	"github.com/arran4/gocdm/internal/dashboard/builtins"
 )
 
 // ConfigPaths is a snapshot of configuration discovery inputs. Empty paths
@@ -163,7 +165,7 @@ func ReadConfigWithDashboard(reader io.Reader, inherited dashboard.Config) (*Con
 	if limited.N == 0 {
 		return nil, fmt.Errorf("configuration exceeds %d bytes", maxConfigSize)
 	}
-	if err := cfg.Dashboard.Validate(dashboard.Builtins()); err != nil {
+	if err := cfg.Dashboard.Validate(builtins.Registry()); err != nil {
 		return nil, err
 	}
 	if err := validateSessionLists(cfg); err != nil {
