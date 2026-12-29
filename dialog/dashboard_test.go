@@ -2,12 +2,15 @@ package dialog
 
 import (
 	"context"
+	_ "embed"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arran4/gocdm/auth"
+	"github.com/arran4/gocdm/config"
 	"github.com/arran4/gocdm/internal/dashboard"
+	"github.com/arran4/gocdm/internal/dashboard/builtins"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -80,5 +83,51 @@ func TestDashboardLoginAndOverflow(t *testing.T) {
 	}
 	if !strings.Contains(small.frames[0], "1.2 1.3 1.4") {
 		t.Fatal("overflow module lost")
+	}
+}
+
+//go:embed testdata/dashboard-stage.gocdmrc
+var dashboardStageFixture string
+
+func TestDashboardStageArgumentsConsole(t *testing.T) {
+	cfg, err := config.ReadConfig(strings.NewReader(dashboardStageFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		stage       dashboard.Stage
+		want, other string
+	}{{dashboard.Login, "httpd.service", "cups.service"}, {dashboard.Selection, "cups.service", "httpd.service"}, {dashboard.Overflow, "sshd.service", "cups.service"}} {
+		t.Run(string(tc.stage), func(t *testing.T) {
+			mods, err := cfg.Dashboard.Resolve(tc.stage, builtins.Registry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			panels := dashboard.Collect(ctx, mods, dashboard.Source{Service: func(_ context.Context, _ string) (string, error) { return "active", nil }})
+			screen := &menuBriefingScreen{SimulationScreen: tcell.NewSimulationScreen("UTF-8"), width: 130, height: 36}
+			screen.afterFrame = func(s *menuBriefingScreen, n int) {
+				if n == 1 {
+					s.key(tcell.KeyEnter, 0)
+				}
+			}
+			opts := []any{ContextOption{Context: ctx}, ScreenOption{Screen: screen}, DashboardOption{Enabled: true, Panels: panels}}
+			switch tc.stage {
+			case dashboard.Login:
+				c := NewConversation("Login", "", "", opts...)
+				_, err = c.Prompt(auth.Prompt{Style: auth.PromptVisible, Text: "username"})
+			case dashboard.Selection:
+				_, err = ShowMenu("Sessions", []string{"Plasma", "Console"}, nil, 0, 0, "", "", opts...)
+			case dashboard.Overflow:
+				_, err = ShowLoginBriefing(nil, false, opts...)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(screen.frames[0], tc.want) || strings.Contains(screen.frames[0], tc.other) {
+				t.Fatalf("%s panel scope incorrect: %s", tc.stage, screen.frames[0])
+			}
+		})
 	}
 }

@@ -30,6 +30,7 @@ type Instance struct {
 }
 type StageConfig struct {
 	Modules    []string
+	ModuleArgs map[string][]string
 	Mode       Mode
 	Configured bool
 }
@@ -46,6 +47,10 @@ func (c Config) Clone() Config {
 	c.Instances = maps.Clone(c.Instances)
 	for k, v := range c.Stages {
 		v.Modules = slices.Clone(v.Modules)
+		v.ModuleArgs = maps.Clone(v.ModuleArgs)
+		for name, args := range v.ModuleArgs {
+			v.ModuleArgs[name] = slices.Clone(args)
+		}
 		c.Stages[k] = v
 	}
 	for k, v := range c.Instances {
@@ -91,6 +96,17 @@ func (c *Config) Set(key, value string) error {
 	}
 	for _, stage := range []Stage{Login, Selection, Overflow} {
 		s := c.Stages[stage]
+		if name, ok := strings.CutPrefix(key, "dashboard."+string(stage)+".module."); ok {
+			if !namePattern.MatchString(name) || name == "none" || len(fields) > 16 {
+				return fmt.Errorf("invalid stage module arguments")
+			}
+			if s.ModuleArgs == nil {
+				s.ModuleArgs = make(map[string][]string)
+			}
+			s.ModuleArgs[name] = slices.Clone(fields)
+			c.Stages[stage] = s
+			return nil
+		}
 		switch key {
 		case "dashboard." + string(stage):
 			if len(fields) > 32 {
@@ -124,8 +140,43 @@ func validMode(m Mode) bool { return m == BestFit || m == Compact }
 
 type Resolved struct {
 	Name       string
+	PanelKey   string
 	Definition Definition
 	Args       []string
+}
+
+// instance resolves a globally named instance or a direct provider ID, then
+// applies an argument-only override for this exact stage and module name.
+func (c Config) instance(stage Stage, name string) Instance {
+	inst, ok := c.Instances[name]
+	if !ok {
+		inst = Instance{Provider: name}
+	}
+	if args, ok := c.Stages[stage].ModuleArgs[name]; ok {
+		inst.Args = args
+	}
+	return inst
+}
+
+func (c Config) resolve(stage Stage, name string, r Registry) (Resolved, error) {
+	inst := c.instance(stage, name)
+	def, ok := r[inst.Provider]
+	if !ok {
+		return Resolved{}, fmt.Errorf("unknown dashboard provider %q", inst.Provider)
+	}
+	if def.AccountOnly && stage == Login {
+		return Resolved{}, fmt.Errorf("module %q requires authenticated account", name)
+	}
+	if err := def.Validate(inst.Args); err != nil {
+		return Resolved{}, fmt.Errorf("module %q: %w", name, err)
+	}
+	key := name
+	// An overflow panel with different arguments is not the panel already
+	// displayed at selection, even when it uses the same instance name.
+	if stage == Overflow && !slices.Equal(inst.Args, c.instance(Selection, name).Args) {
+		key = "@overflow:" + name
+	}
+	return Resolved{Name: name, PanelKey: key, Definition: def, Args: slices.Clone(inst.Args)}, nil
 }
 
 // Resolve validates module IDs, variants and stage visibility; no collection
@@ -138,21 +189,11 @@ func (c Config) Resolve(stage Stage, r Registry) ([]Resolved, error) {
 			return nil, fmt.Errorf("duplicate dashboard module %q", name)
 		}
 		seen[name] = true
-		inst, ok := c.Instances[name]
-		if !ok {
-			inst = Instance{Provider: name}
+		resolved, err := c.resolve(stage, name, r)
+		if err != nil {
+			return nil, err
 		}
-		def, ok := r[inst.Provider]
-		if !ok {
-			return nil, fmt.Errorf("unknown dashboard provider %q", inst.Provider)
-		}
-		if def.AccountOnly && stage == Login {
-			return nil, fmt.Errorf("module %q requires authenticated account", name)
-		}
-		if err := def.Validate(inst.Args); err != nil {
-			return nil, fmt.Errorf("module %q: %w", name, err)
-		}
-		result = append(result, Resolved{Name: name, Definition: def, Args: slices.Clone(inst.Args)})
+		result = append(result, resolved)
 	}
 	return result, nil
 }
@@ -168,6 +209,11 @@ func (c Config) Validate(r Registry) error {
 		}
 	}
 	for _, stage := range []Stage{Login, Selection, Overflow} {
+		for name := range c.Stages[stage].ModuleArgs {
+			if _, err := c.resolve(stage, name, r); err != nil {
+				return fmt.Errorf("dashboard.%s.module.%s: %w", stage, name, err)
+			}
+		}
 		if _, err := c.Resolve(stage, r); err != nil {
 			return err
 		}

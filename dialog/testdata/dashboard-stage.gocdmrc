@@ -1,0 +1,6 @@
+dashboard.login="service.status.v1"
+dashboard.login.module.service.status.v1="httpd.service"
+dashboard.selection="service.status.v1"
+dashboard.selection.module.service.status.v1="cups.service"
+dashboard.overflow="service.status.v1"
+dashboard.overflow.module.service.status.v1="sshd.service"

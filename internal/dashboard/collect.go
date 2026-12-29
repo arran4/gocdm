@@ -37,7 +37,11 @@ func Collect(ctx context.Context, modules []Resolved, source Source) []Panel {
 		if width > 100 {
 			continue
 		}
-		out = append(out, Panel{Key: m.Name, Title: m.Definition.Title, Lines: lines, Width: width, Height: len(lines) + 2})
+		key := m.PanelKey
+		if key == "" {
+			key = m.Name
+		}
+		out = append(out, Panel{Key: key, Title: m.Definition.Title, Lines: lines, Width: width, Height: len(lines) + 2})
 	}
 	return out
 }

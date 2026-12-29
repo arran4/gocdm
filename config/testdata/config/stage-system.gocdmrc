@@ -1,0 +1,8 @@
+dashboard.login.module.service.status.v1="httpd.service"
+dashboard.selection.module.service.status.v1="cups.service"
+dashboard.overflow.module.service.status.v1="sshd.service"
+dashboard.login="clock service.status.v1 disk"
+dashboard.selection="greeting service.status.v1 disk"
+dashboard.overflow="service.status.v1 disk"
+dashboard.module.disk="disk.numeric.v1 /home"
+dashboard.selection.module.disk=""
