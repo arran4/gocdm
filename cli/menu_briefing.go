@@ -33,6 +33,27 @@ func briefingStateHome(home, xdg string) string {
 	return filepath.Join(home, ".local", "state")
 }
 
+// dashboardBriefings keeps each configured stage independent. In legacy
+// loginbriefing mode, a presentation that could not fit in the menu retains
+// its historical post-selection fallback.
+func dashboardBriefings(legacy string, selectionConfigured bool, selection, overflow []dashboard.Resolved) (string, string) {
+	presentations := func(fields []string, modules []dashboard.Resolved) []string {
+		for _, module := range modules {
+			if field := module.Definition.Presentation; field != "" && !slices.Contains(fields, field) {
+				fields = append(fields, field)
+			}
+		}
+		if len(fields) > 1 {
+			fields = slices.DeleteFunc(fields, func(s string) bool { return s == "none" })
+		}
+		return fields
+	}
+	if selectionConfigured {
+		return strings.Join(presentations(nil, selection), " "), strings.Join(presentations(nil, overflow), " ")
+	}
+	return legacy, strings.Join(presentations(strings.Fields(legacy), overflow), " ")
+}
+
 func menuLoginBriefing(account config.AccountInfo, cfg *config.Config, sessions []session.Session, motd motdPreview) (dialog.MenuBriefingOption, *dialog.MenuBriefingResult) {
 	result := &dialog.MenuBriefingResult{}
 	if account.UID <= 0 || cfg == nil {
