@@ -80,12 +80,17 @@ jobs:
         run: |
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/master ]]
           [[ "$MODE" == release-patch || "$MODE" == release-minor || "$MODE" == release-major ]]
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        with:
+          persist-credentials: false
       - id: decide
         shell: bash
         env:
           EVENT_ACTION: ${{ github.event.action }}
           MODE: ${{ inputs.mode }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$EVENT_ACTION" == closed ]]; then
@@ -93,6 +98,22 @@ jobs:
             echo "run_build=false" >> "$GITHUB_OUTPUT"
             echo "run_release=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          # Publishing an untagged draft may create the remote tag and trigger
+          # this workflow. The existing release owns its assets, not this run.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            case "$(bash scripts/ci/release-state.sh "${GITHUB_REF#refs/tags/}")" in
+              published)
+                echo "Existing published release; no build or publisher needed."
+                printf 'run_code_checks=false\nrun_build=false\nrun_release=false\n' >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+              draft)
+                echo "Existing draft; inspect and recover without rebuilding or overwriting assets." >&2
+                exit 1 ;;
+              absent) ;;
+              *) echo "Release lookup failed; refusing publication." >&2; exit 1 ;;
+            esac
           fi
 
           echo "run_code_checks=true" >> "$GITHUB_OUTPUT"
@@ -371,11 +392,33 @@ jobs:
     # The generic PAM binary includes C runtime startup objects. Ubuntu
     # 26.04's baseline can require x86-64-v3 even when Go targets v1.
     runs-on: ubuntu-24.04
+    # Branch-dispatched and tag-push producers for the same immutable tag must
+    # never upload concurrently. Snapshots use a run-local group.
+    concurrency:
+      group: ${{ github.workflow }}-producer-${{ needs.prepare-release-tag.outputs.release_tag || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: ${{ needs.route.outputs.run_release == 'true' }}
+      - name: Refuse to rebuild or overwrite an existing release
+        if: ${{ needs.route.outputs.run_release == 'true' && !(github.event_name == 'workflow_dispatch' && (inputs.mode == 'release-test' || inputs.mode == 'release-rc' || inputs.mode == 'release-alpha')) }}
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_DRAFT: ${{ inputs.prepare_gentoo_draft }}
+        run: |
+          set -euo pipefail
+          if [[ "$PREPARE_DRAFT" == true ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          state=$(bash scripts/ci/release-state.sh "$TAG")
+          [[ "$state" == absent ]] || {
+            echo "Release $TAG is $state; inspect existing assets without rebuilding." >&2
+            exit 1
+          }
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -441,21 +484,6 @@ jobs:
               grep -q '^themes/.' <<< "$inventory"
             done
           done
-      - name: Check that the draft tag is unused
-        if: ${{ inputs.prepare_gentoo_draft }}
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          error=$(mktemp)
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >/dev/null 2>"$error"; then
-            echo "Release $TAG already exists; refusing to replace it." >&2
-            exit 1
-          fi
-          grep -F 'HTTP 404' "$error" >/dev/null
       - name: Run GoReleaser
         if: ${{ needs.route.outputs.run_release == 'true' }}
         uses: goreleaser/goreleaser-action@v6
