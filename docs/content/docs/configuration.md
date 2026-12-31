@@ -210,9 +210,12 @@ versions, define two global instances and list the desired one per stage.
 
 Only configured values that fit are drawn, without overlapping the login or
 session selector. On selection, Enter selects the session and a visible MOTD
-needs no separate confirmation. If the message cannot fit, the existing
-post-selection briefing preserves it; a changed MOTD or state location is
-checked again under the authenticated account. The optional overflow list
+needs no separate confirmation. The explicit dashboard selection list is independent of overflow: a
+presentation that cannot fit is shown after selection only if it also appears
+in the overflow list. Set `dashboard.overflow=none` to avoid a separate
+dashboard or briefing page. Legacy `loginbriefing` without a configured
+selection stage retains its historical fallback. PAM-provided notices remain
+unaffected. The optional overflow list
 shows explicitly selected modules not visible at selection, including
 scrollable text if a small terminal cannot fit the remaining tiles.
 

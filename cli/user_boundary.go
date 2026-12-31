@@ -215,26 +215,13 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 	}
 	source := dialog.HostDashboardSource()
 	source.Account, source.Home = account.Username, account.HomeDir
-	selectionBriefing := cfg.LoginBriefing
-	if cfg.Dashboard.Stage(dashboard.Selection).Configured {
-		var fields []string
-		for _, m := range selectionModules {
-			if m.Definition.Presentation != "" && !slices.Contains(fields, m.Definition.Presentation) {
-				fields = append(fields, m.Definition.Presentation)
-			}
-		}
-		selectionBriefing = strings.Join(fields, " ")
-	}
-	fields := strings.Fields(selectionBriefing)
-	for _, m := range overflowModules {
-		if m.Definition.Presentation != "" && !slices.Contains(fields, m.Definition.Presentation) {
-			fields = append(fields, m.Definition.Presentation)
-		}
-	}
-	if len(fields) > 1 {
-		fields = slices.DeleteFunc(fields, func(s string) bool { return s == "none" })
-	}
-	cfg.LoginBriefing = strings.Join(fields, " ")
+	selectionBriefing, overflowBriefing := dashboardBriefings(cfg.LoginBriefing,
+		cfg.Dashboard.Stage(dashboard.Selection).Configured, selectionModules, overflowModules)
+	previewConfig := *cfg
+	previewConfig.LoginBriefing = selectionBriefing
+	// Only the explicitly configured overflow presentations belong to the
+	// post-selection briefing. Legacy loginbriefing keeps its fallback.
+	cfg.LoginBriefing = overflowBriefing
 	// A stalled optional collector must not prevent session selection. This
 	// is a short-lived user helper; a blocked reader dies with the process.
 	type snapshots struct{ selection, overflow []dashboard.Panel }
@@ -249,7 +236,7 @@ func collectUserSelection(request userSelectionRequest, notices io.Writer) (user
 	}
 	return userSelectionData{
 		Config: *cfg, State: state, Sessions: sessions, Theme: theme,
-		MOTD:              previewLoginMOTD(account, cfg, request.BriefingStateHome),
+		MOTD:              previewLoginMOTD(account, &previewConfig, request.BriefingStateHome),
 		DashboardPanels:   panels.selection,
 		SelectionBriefing: selectionBriefing,
 		OverflowPanels:    panels.overflow,
